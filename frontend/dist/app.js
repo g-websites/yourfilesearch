@@ -1167,9 +1167,10 @@
 
   function patchSummaryDOM() {
     const l = state.listing;
-    const grid = document.querySelector('#content .dir-view .summary-grid');
+    const grid = document.querySelector('#content .dir-view > .summary-grid');
     if (!l || !l.exists || !grid) return;
-    grid.innerHTML = summaryGridHTML(l);
+    // 直接替换统计区外层，避免在 .summary-grid 内再嵌套一层同名容器导致网格布局失效。
+    grid.outerHTML = summaryGridHTML(l);
   }
 
   function patchTreeMetaDOM() {
