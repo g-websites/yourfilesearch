@@ -212,6 +212,7 @@
     fileView: {
       path: '',
       name: '',
+      crumbs: [],
       dir: null,
       files: [],
       total: 0,
@@ -227,6 +228,8 @@
   };
 
   let dirReqSeq = 0;
+  let locateSeq = 0;
+  const treePending = {};
   let searchTimer = null;
   let searchRefreshTimer = null;
   let dirRefreshTimer = null;
@@ -615,14 +618,82 @@
     if (cur) cur.textContent = s.current || '请稍候…';
   }
 
+  function samePath(a, b) {
+    return String(a || '').toLowerCase() === String(b || '').toLowerCase();
+  }
+
+  function samePathPrefix(full, base) {
+    if (!full || !base) return false;
+    if (samePath(full, base)) return true;
+    if (full.length <= base.length) return false;
+    if (!samePath(full.slice(0, base.length), base)) return false;
+    const ch = full.charAt(base.length);
+    return ch === '\\' || ch === '/';
+  }
+
+  function joinChildPath(base, seg) {
+    if (!base) return seg;
+    if (/[\\/]$/.test(base)) return base + seg;
+    const sep = base.indexOf('\\') >= 0 ? '\\' : '/';
+    return base + sep + seg;
+  }
+
+  // 根据当前页面目录的面包屑，推导任意目标目录的完整路径链。
+  function crumbsForPath(path, name) {
+    const l = state.listing;
+    if (!l) return [];
+    const base = (l.breadcrumbs && l.breadcrumbs.length) ? l.breadcrumbs : [];
+    const target = path || '';
+    if (!target) return base;
+    for (let i = 0; i < base.length; i += 1) {
+      if (samePath(base[i].path, target)) return base.slice(0, i + 1);
+    }
+    const root = l.root || {};
+    const rootPath = root.path || (base[0] && base[0].path) || '';
+    if (rootPath && target.length > rootPath.length && samePathPrefix(target, rootPath)) {
+      const out = base.length && samePath(base[0].path, rootPath)
+        ? [{ name: base[0].name, path: base[0].path }]
+        : [{ name: root.name || rootPath, path: rootPath }];
+      const rest = target.slice(rootPath.length).replace(/^[\\/]+/, '');
+      let cur = rootPath;
+      rest.split(/[\\/]+/).forEach(function (seg) {
+        cur = joinChildPath(cur, seg);
+        out.push({ name: seg, path: cur });
+      });
+      if (out.length > 1 && name) out[out.length - 1].name = name;
+      return out;
+    }
+    return base;
+  }
+
+  function activeCrumbs() {
+    const l = state.listing;
+    if (!l) return [];
+    const fv = state.fileView;
+    if (fv && fv.path) {
+      if (fv.crumbs && fv.crumbs.length) return fv.crumbs;
+      return crumbsForPath(fv.path, fv.name);
+    }
+    return l.breadcrumbs || [];
+  }
+
   function renderCrumbs(crumbs, root) {
     const list = crumbs || [];
+    const pagePath = (state.listing && state.listing.dir && state.listing.dir.path) || state.currentPath || '';
     return list.map(function (c, i) {
       const last = i === list.length - 1;
       const label = i === 0 && root && root.name ? root.name : c.name;
       const sep = i > 0 ? '<span class="crumb-sep">' + icon('chevronRight') + '</span>' : '';
-      return sep + '<button class="crumb' + (last ? ' current' : '') + '" data-crumb="' + esc(c.path) + '" title="' + esc(c.path) + '"' + (last ? ' disabled' : '') + '>' + esc(label) + '</button>';
+      const isPage = samePath(c.path, pagePath);
+      const tip = c.path + (isPage ? '（当前页面目录）' : '（点击在子目录树中定位）');
+      return sep + '<button type="button" class="crumb' + (last ? ' current' : '') + '" data-crumb="' + esc(c.path) + '" data-crumb-name="' + esc(label) + '" title="' + esc(tip) + '"' + (last ? ' aria-current="true"' : '') + '>' + esc(label) + '</button>';
     }).join('');
+  }
+
+  function updateCrumbsDOM() {
+    const el = document.querySelector('.crumbs');
+    if (!el || !state.listing) return;
+    el.innerHTML = renderCrumbs(activeCrumbs(), state.listing.root || {});
   }
 
   function emptyPanel(icoName, text) {
@@ -636,7 +707,7 @@
   function renderTreeNode(d) {
     const tree = state.tree;
     const expanded = !!tree.expanded[d.path];
-    const selected = !!(state.fileView && state.fileView.path === d.path);
+    const selected = !!(state.fileView && state.fileView.path && samePath(state.fileView.path, d.path));
     const entry = tree.children[d.path];
     const hasChildren = (Number(d.dirCount) || 0) > 0;
     let toggle;
@@ -684,12 +755,28 @@
     return dirs.map(renderTreeNode).join('');
   }
 
-  function updateTreeDOM() {
+  function revealSelectedTreeRow() {
+    const el = $('dirTreeBody');
+    if (!el) return;
+    const row = el.querySelector('.tree-row.selected');
+    if (!row) return;
+    const box = el.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    const pad = 8;
+    if (rect.top < box.top + pad) {
+      el.scrollTop -= (box.top + pad - rect.top);
+    } else if (rect.bottom > box.bottom - pad) {
+      el.scrollTop += (rect.bottom - (box.bottom - pad));
+    }
+  }
+
+  function updateTreeDOM(reveal) {
     const el = $('dirTreeBody');
     if (!el) return;
     const prevTop = el.scrollTop;
     el.innerHTML = renderTreeNodesHTML();
     el.scrollTop = prevTop;
+    if (reveal) revealSelectedTreeRow();
   }
 
   function pruneTreeState() {
@@ -720,42 +807,95 @@
     const key = tree.key;
     const rootId = state.currentRootId;
     if (!path || rootId == null || !key) return;
+    const pendingKey = key + '\u0001' + String(path).toLowerCase();
     const prev = tree.children[path] || null;
-    if (prev && prev.loading) return;
+    if (prev && prev.loading) {
+      const inflight = treePending[pendingKey];
+      if (inflight) {
+        try { await inflight; } catch (e) { /* 错误已在加载任务内处理 */ }
+      }
+      return;
+    }
     tree.children[path] = Object.assign(
       { loading: true, loaded: false, items: [], total: 0, truncated: false, error: '' },
       prev || {},
       { loading: true, error: '' }
     );
     if (!opts.silent) updateTreeDOM();
-    try {
-      const listing = await api('GetDirectory', rootId, path);
-      if (state.tree.key !== key) return;
-      if (!listing || listing.exists === false) throw new Error('该目录已不存在');
-      const items = sortDirsList(listing.dirs || []);
-      state.tree.children[path] = {
-        loading: false,
-        loaded: true,
-        items: items,
-        total: listing.dirsTotal || items.length,
-        truncated: !!listing.dirsTruncated,
-        error: ''
-      };
-      pruneTreeState();
-      updateTreeDOM();
-    } catch (e) {
-      if (state.tree.key !== key) return;
-      const msg = normalizeErr(e);
-      const cur = state.tree.children[path] || null;
-      if (cur && cur.loaded && cur.items && cur.items.length) {
-        state.tree.children[path] = Object.assign({}, cur, { loading: false });
-      } else {
-        state.tree.children[path] = { loading: false, loaded: false, items: [], total: 0, truncated: false, error: msg };
+    const job = (async function () {
+      try {
+        const listing = await api('GetDirectory', rootId, path);
+        if (state.tree.key !== key) return;
+        if (!listing || listing.exists === false) throw new Error('该目录已不存在');
+        const items = sortDirsList(listing.dirs || []);
+        state.tree.children[path] = {
+          loading: false,
+          loaded: true,
+          items: items,
+          total: listing.dirsTotal || items.length,
+          truncated: !!listing.dirsTruncated,
+          error: ''
+        };
+        pruneTreeState();
+        updateTreeDOM();
+      } catch (e) {
+        if (state.tree.key !== key) return;
+        const msg = normalizeErr(e);
+        const cur = state.tree.children[path] || null;
+        if (cur && cur.loaded && cur.items && cur.items.length) {
+          state.tree.children[path] = Object.assign({}, cur, { loading: false });
+        } else {
+          state.tree.children[path] = { loading: false, loaded: false, items: [], total: 0, truncated: false, error: msg };
+        }
+        pruneTreeState();
+        updateTreeDOM();
+        if (!opts.silent && !/已不存在/.test(msg)) toast(msg, 'error');
       }
-      pruneTreeState();
-      updateTreeDOM();
-      if (!opts.silent && !/已不存在/.test(msg)) toast(msg, 'error');
+    })();
+    treePending[pendingKey] = job;
+    try {
+      await job;
+    } finally {
+      if (treePending[pendingKey] === job) delete treePending[pendingKey];
     }
+  }
+
+  // 展开目标目录的祖先节点，使目标节点在树中可见；返回是否可继续定位。
+  async function ensureTreeAncestors(targetPath) {
+    const l = state.listing;
+    if (!l || !l.exists) return false;
+    const key = state.tree.key;
+    const pagePath = (l.dir && l.dir.path) || state.currentPath || '';
+    const crumbs = crumbsForPath(targetPath);
+    if (!crumbs.length) return false;
+    let pageIdx = -1;
+    for (let i = 0; i < crumbs.length; i += 1) {
+      if (samePath(crumbs[i].path, pagePath)) { pageIdx = i; break; }
+    }
+    if (pageIdx < 0 || !samePath(crumbs[crumbs.length - 1].path, targetPath)) return false;
+    const targetIdx = crumbs.length - 1;
+    for (let i = pageIdx + 1; i < targetIdx; i += 1) {
+      if (state.tree.key !== key) return false;
+      const p = crumbs[i].path;
+      const nextPath = crumbs[i + 1].path;
+      state.tree.expanded[p] = true;
+      let entry = state.tree.children[p];
+      if (!entry || !entry.loaded || entry.error) {
+        await loadTreeChildren(p, { silent: false });
+        if (state.tree.key !== key) return false;
+        entry = state.tree.children[p];
+      }
+      let hasNext = !!(entry && entry.loaded && (entry.items || []).some(function (d) { return samePath(d.path, nextPath); }));
+      if (entry && entry.loaded && !hasNext) {
+        await loadTreeChildren(p, { silent: true });
+        if (state.tree.key !== key) return false;
+        entry = state.tree.children[p];
+        hasNext = !!(entry && entry.loaded && (entry.items || []).some(function (d) { return samePath(d.path, nextPath); }));
+      }
+      updateTreeDOM();
+      if (!hasNext) return false;
+    }
+    return true;
   }
 
   function refreshExpandedTreeNodes() {
@@ -802,12 +942,14 @@
 
   function resetFileSelection() {
     state.fileSeq += 1;
-    state.fileView = { path: '', name: '', dir: null, files: [], total: 0, truncated: false, loading: false, error: '' };
+    state.fileView = { path: '', name: '', crumbs: [], dir: null, files: [], total: 0, truncated: false, loading: false, error: '' };
   }
 
   function clearTreeSelection() {
+    locateSeq += 1;
     if (!state.fileView.path) return;
     resetFileSelection();
+    updateCrumbsDOM();
     updateTreeDOM();
     updateFilePanelDOM(true);
   }
@@ -869,11 +1011,54 @@
 
   function selectTreeDirectory(path, name) {
     if (!path || state.currentRootId == null) return;
-    if (state.fileView.path === path) {
+    locateSeq += 1;
+    if (samePath(state.fileView.path, path)) {
       clearTreeSelection();
       return;
     }
     loadSelectedDirFiles(path, name, { silent: false });
+  }
+
+  // 点击面包屑目录名：仅做节点定位联动——展开祖先、在树中选中该节点，并刷新右侧文件列表。
+  async function locateTreeDirectory(path, name) {
+    if (!path || state.currentRootId == null) return;
+    const seq = ++locateSeq;
+    const rootId = state.currentRootId;
+    const treeKey = state.tree.key;
+    await ensureTreeAncestors(path);
+    if (seq !== locateSeq || state.currentRootId !== rootId || state.tree.key !== treeKey) return;
+    await loadSelectedDirFiles(path, name, { silent: false, reveal: true });
+    if (seq !== locateSeq || state.currentRootId !== rootId || state.tree.key !== treeKey) return;
+    if (state.view === 'dir') revealSelectedTreeRow();
+  }
+
+  async function onCrumbClick(path, name) {
+    if (!path || state.currentRootId == null || !state.listing) return;
+    const pagePath = (state.listing.dir && state.listing.dir.path) || state.currentPath || '';
+    if (samePath(path, pagePath)) {
+      if (state.fileView.path) clearTreeSelection();
+      return;
+    }
+    if (samePathPrefix(path, pagePath)) {
+      if (state.fileView.path && samePath(state.fileView.path, path)) {
+        const seq = ++locateSeq;
+        const rootId = state.currentRootId;
+        const treeKey = state.tree.key;
+        await ensureTreeAncestors(path);
+        if (seq !== locateSeq || state.currentRootId !== rootId || state.tree.key !== treeKey) return;
+        if (state.view === 'dir') {
+          updateCrumbsDOM();
+          updateTreeDOM(true);
+          revealSelectedTreeRow();
+        }
+        return;
+      }
+      await locateTreeDirectory(path, name);
+      return;
+    }
+    // 当前页面目录之上的祖先目录不在本页树范围内：沿用页面导航切换目录，树随新页面目录展开。
+    locateSeq += 1;
+    loadDirectory(state.currentRootId, path, { silent: false });
   }
 
   async function loadSelectedDirFiles(path, name, opts) {
@@ -883,11 +1068,14 @@
     const treeKey = state.tree.key;
     if (rootId == null) return;
     const prev = state.fileView;
-    const keep = !!opts.silent && prev.path === path;
+    const keep = !!opts.silent && samePath(prev.path, path);
     if (!keep) {
-      state.fileView = { path: path, name: name || '', dir: null, files: [], total: 0, truncated: false, loading: true, error: '' };
-      updateTreeDOM();
-      updateFilePanelDOM(true);
+      state.fileView = { path: path, name: name || '', crumbs: crumbsForPath(path, name), dir: null, files: [], total: 0, truncated: false, loading: true, error: '' };
+      if (state.view === 'dir') {
+        updateCrumbsDOM();
+        updateTreeDOM(!!opts.reveal);
+        updateFilePanelDOM(true);
+      }
     } else {
       state.fileView.loading = true;
     }
@@ -895,9 +1083,12 @@
       const listing = await api('GetDirectory', rootId, path);
       if (seq !== state.fileSeq) return;
       if (!listing || listing.exists === false) throw new Error('该目录已不存在');
+      const prevCrumbs = (state.fileView && state.fileView.crumbs) || crumbsForPath(path, name);
+      const crumbs = (listing.breadcrumbs && listing.breadcrumbs.length) ? listing.breadcrumbs : prevCrumbs;
       const fv = {
         path: path,
         name: (listing.dir && listing.dir.name) || name || '',
+        crumbs: crumbs,
         dir: listing.dir || null,
         files: listing.files || [],
         total: listing.filesTotal != null ? listing.filesTotal : (listing.files ? listing.files.length : 0),
@@ -921,13 +1112,15 @@
         }
       }
       if (state.view !== 'dir') return;
-      updateTreeDOM();
+      updateCrumbsDOM();
+      updateTreeDOM(!!opts.reveal);
       updateFilePanelDOM(!keep);
     } catch (e) {
       if (seq !== state.fileSeq) return;
       const msg = normalizeErr(e);
       if (keep && /已不存在/.test(msg)) {
         resetFileSelection();
+        updateCrumbsDOM();
         updateTreeDOM();
         updateFilePanelDOM(true);
         if (state.view === 'dir') toast('所选目录已不存在，已返回当前目录文件', 'error', 3000);
@@ -937,9 +1130,10 @@
         state.fileView.loading = false;
         return;
       }
-      state.fileView = { path: path, name: name || '', dir: null, files: [], total: 0, truncated: false, loading: false, error: msg };
+      state.fileView = { path: path, name: name || '', crumbs: crumbsForPath(path, name), dir: null, files: [], total: 0, truncated: false, loading: false, error: msg };
       if (state.view === 'dir') {
-        updateTreeDOM();
+        updateCrumbsDOM();
+        updateTreeDOM(!!opts.reveal);
         updateFilePanelDOM(false);
       }
     }
@@ -977,7 +1171,7 @@
         '</div>' +
       '</div>' +
       '<div class="dir-head">' +
-        '<div class="crumbs" aria-label="当前路径">' + renderCrumbs(l.breadcrumbs, root) + '</div>' +
+        '<div class="crumbs" aria-label="文件索引路径">' + renderCrumbs(activeCrumbs(), root) + '</div>' +
         '<div class="dir-actions">' +
           upBtn +
           '<button class="btn-soft" data-action="rescan" title="重新扫描当前根目录">' + rescanIcon + '<span>' + rescanLabel + '</span></button>' +
@@ -1217,6 +1411,7 @@
       state.currentRootId = rootId;
       state.currentPath = path || '';
       state.loadingDir = true;
+      locateSeq += 1;
       resetFileSelection();
       renderRoots();
       renderContent();
@@ -1560,9 +1755,9 @@
       return;
     }
     const crumb = e.target.closest('.crumb');
-    if (crumb && !crumb.classList.contains('current')) {
+    if (crumb) {
       const p = crumb.dataset.crumb;
-      if (p && state.currentRootId != null) loadDirectory(state.currentRootId, p, { silent: false });
+      if (p && state.currentRootId != null) onCrumbClick(p, crumb.dataset.crumbName || crumb.textContent || '');
       return;
     }
     const treeRow = e.target.closest('.tree-row');
