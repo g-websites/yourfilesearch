@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"yourfilesearch/internal/model"
@@ -146,6 +147,46 @@ func TestSnapshotListingAndSearch(t *testing.T) {
 	got, err = st.Search(model.SearchRequest{Query: "mp4"})
 	if err != nil || got.Total != 0 {
 		t.Fatalf("search after delete: %+v err=%v", got, err)
+	}
+}
+
+func TestDirectoryListingUsesCompositeIndexes(t *testing.T) {
+	st := newTestStore(t)
+	cases := []struct {
+		index string
+		query string
+		args  []any
+	}{
+		{
+			index: "idx_dirs_parent_size",
+			query: `EXPLAIN QUERY PLAN SELECT root_id, path FROM dirs WHERE root_id=? AND parent_path=? ORDER BY size DESC, name COLLATE NOCASE ASC LIMIT 500`,
+			args:  []any{1, `D:\demo`},
+		},
+		{
+			index: "idx_files_dir_size",
+			query: `EXPLAIN QUERY PLAN SELECT root_id, path FROM files WHERE root_id=? AND dir_path=? ORDER BY size DESC, name COLLATE NOCASE ASC LIMIT 500`,
+			args:  []any{1, `D:\demo`},
+		},
+	}
+	for _, tc := range cases {
+		rows, err := st.db.Query(tc.query, tc.args...)
+		if err != nil {
+			t.Fatalf("explain %s: %v", tc.index, err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, notUsed int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+				rows.Close()
+				t.Fatalf("scan plan: %v", err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		if !strings.Contains(strings.Join(plan, "\n"), tc.index) {
+			t.Fatalf("query should use %s, plan=%v", tc.index, plan)
+		}
 	}
 }
 

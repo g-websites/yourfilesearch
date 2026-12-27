@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS dirs (
   UNIQUE(root_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_dirs_parent ON dirs(root_id, parent_path);
+CREATE INDEX IF NOT EXISTS idx_dirs_parent_size ON dirs(root_id, parent_path, size DESC, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_dirs_size ON dirs(root_id, size DESC);
 CREATE INDEX IF NOT EXISTS idx_dirs_name ON dirs(root_id, name COLLATE NOCASE);
 
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS files (
   UNIQUE(root_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_files_dir ON files(root_id, dir_path);
+CREATE INDEX IF NOT EXISTS idx_files_dir_size ON files(root_id, dir_path, size DESC, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_files_name ON files(root_id, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_files_size ON files(root_id, size DESC);
 
