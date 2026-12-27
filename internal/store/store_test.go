@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"yourfilesearch/internal/model"
@@ -192,5 +193,81 @@ func TestReconcileTxHelpers(t *testing.T) {
 	}
 	if _, err := st.GetDir(root.ID, filepath.Join(sub, "sub")); !IsNoRows(err) {
 		t.Fatalf("deleted subtree should be gone: %v", err)
+	}
+}
+
+func TestActivitiesPersistAndTrim(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "activities.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	mkBatch := func(from, to int) []model.Activity {
+		items := make([]model.Activity, 0, to-from+1)
+		for i := from; i <= to; i++ {
+			items = append(items, model.Activity{
+				Time: int64(1000 + i), RootID: 7, RootName: "demo",
+				Kind: "created", ItemType: "file",
+				Path: "/demo/f" + strconv.Itoa(i) + ".txt", Name: "f" + strconv.Itoa(i) + ".txt",
+				Size: int64(i), SizeDelta: int64(i),
+			})
+		}
+		return items
+	}
+	if err := st.AddActivities(mkBatch(1, 260)); err != nil {
+		t.Fatalf("add first batch: %v", err)
+	}
+	if err := st.AddActivities(mkBatch(261, 510)); err != nil {
+		t.Fatalf("add second batch: %v", err)
+	}
+
+	got, err := st.ListActivities(1000) // 超过上限应按 500 截断
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != MaxActivities {
+		t.Fatalf("len = %d, want %d", len(got), MaxActivities)
+	}
+	if got[0].Size != 510 || got[0].Time != 1510 || got[0].RootName != "demo" || got[0].Kind != "created" || got[0].ItemType != "file" {
+		t.Fatalf("newest activity wrong: %+v", got[0])
+	}
+	if got[len(got)-1].Size != 11 {
+		t.Fatalf("oldest kept activity size = %d, want 11 (newest 500 only)", got[len(got)-1].Size)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i-1].ID <= got[i].ID {
+			t.Fatalf("activities should be ordered newest first: %+v -> %+v", got[i-1], got[i])
+		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// 重新打开数据库模拟重启，记录仍应存在且仍为最新 500 条。
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer st2.Close()
+	got2, err := st2.ListActivities(500)
+	if err != nil {
+		t.Fatalf("list after reopen: %v", err)
+	}
+	if len(got2) != MaxActivities || got2[0].Size != 510 || got2[len(got2)-1].Size != 11 {
+		t.Fatalf("after reopen wrong: len=%d first=%+v last=%+v", len(got2), got2[0], got2[len(got2)-1])
+	}
+	if err := st2.AddActivities(mkBatch(511, 511)); err != nil {
+		t.Fatalf("add after reopen: %v", err)
+	}
+	got3, err := st2.ListActivities(5)
+	if err != nil {
+		t.Fatalf("list limit 5: %v", err)
+	}
+	if len(got3) != 5 || got3[0].Size != 511 || got3[4].Size != 507 {
+		t.Fatalf("limit 5 wrong: %+v", got3)
+	}
+	all, _ := st2.ListActivities(1000)
+	if len(all) != MaxActivities || all[len(all)-1].Size != 12 {
+		t.Fatalf("trim after reopen wrong: len=%d last=%+v", len(all), all[len(all)-1])
 	}
 }

@@ -22,6 +22,9 @@ type Store struct {
 	writeMu sync.Mutex
 }
 
+// MaxActivities 是 SQLite 中变更动态保留的最大条数（始终保留最新记录）。
+const MaxActivities = 500
+
 // Tx 是写入事务的薄封装，提供缓存增量更新所需的原子操作。
 type Tx struct {
 	tx *sql.Tx
@@ -74,6 +77,20 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS idx_files_dir ON files(root_id, dir_path);
 CREATE INDEX IF NOT EXISTS idx_files_name ON files(root_id, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_files_size ON files(root_id, size DESC);
+
+CREATE TABLE IF NOT EXISTS activities (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  time INTEGER NOT NULL,
+  root_id INTEGER NOT NULL,
+  root_name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  item_type TEXT NOT NULL,
+  path TEXT NOT NULL,
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  size_delta INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_activities_root_time ON activities(time DESC);
 `
 
 // Open 打开或创建缓存数据库。
@@ -213,6 +230,63 @@ func (s *Store) SetRootMissing(rootID int64, missing bool) error {
 	}
 	_, err := s.db.Exec(`UPDATE roots SET missing=? WHERE id=?`, m, rootID)
 	return err
+}
+
+// ---------------- Activities 变更动态 ----------------
+
+const activityCols = `id, time, root_id, root_name, kind, item_type, path, name, size, size_delta`
+
+func scanActivity(sc interface {
+	Scan(dest ...any) error
+}) (model.Activity, error) {
+	var a model.Activity
+	err := sc.Scan(&a.ID, &a.Time, &a.RootID, &a.RootName, &a.Kind, &a.ItemType, &a.Path, &a.Name, &a.Size, &a.SizeDelta)
+	return a, err
+}
+
+// AddActivities 追加变更动态并裁剪为仅保留最新的 MaxActivities 条。
+func (s *Store) AddActivities(items []model.Activity) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return s.Write(func(tx *Tx) error {
+		stmt, err := tx.tx.Prepare(`INSERT INTO activities(time, root_id, root_name, kind, item_type, path, name, size, size_delta) VALUES(?,?,?,?,?,?,?,?,?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, a := range items {
+			if _, err := stmt.Exec(a.Time, a.RootID, a.RootName, a.Kind, a.ItemType, a.Path, a.Name, a.Size, a.SizeDelta); err != nil {
+				return err
+			}
+		}
+		_, err = tx.tx.Exec(`DELETE FROM activities WHERE id <= COALESCE((SELECT id FROM activities ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`, MaxActivities)
+		return err
+	})
+}
+
+// ListActivities 按时间倒序（新 -> 旧，同一时间按写入顺序）读取最近的变更动态。
+func (s *Store) ListActivities(limit int) ([]model.Activity, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > MaxActivities {
+		limit = MaxActivities
+	}
+	rows, err := s.db.Query(`SELECT `+activityCols+` FROM activities ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]model.Activity, 0)
+	for rows.Next() {
+		a, err := scanActivity(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // ---------------- Dirs / Files 查询 ----------------

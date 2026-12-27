@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -68,10 +69,6 @@ type Engine struct {
 	wg       sync.WaitGroup
 	stopOnce sync.Once
 	started  bool
-
-	actMu  sync.Mutex
-	acts   []model.Activity
-	actSeq int64
 }
 
 // New 创建引擎（需调用 Start 后开始工作）。
@@ -507,46 +504,37 @@ func (e *Engine) Search(req model.SearchRequest) (model.SearchResult, error) {
 	return e.st.Search(req)
 }
 
-func (e *Engine) appendActivities(root model.Root, items []model.Activity) []model.Activity {
+// appendActivities 补全归属与时间后写入 SQLite（自动裁剪为最新 500 条）。
+func (e *Engine) appendActivities(root model.Root, items []model.Activity) {
 	if len(items) == 0 {
-		return items
+		return
 	}
 	now := time.Now().UnixMilli()
-	e.actMu.Lock()
 	for i := range items {
-		e.actSeq++
-		items[i].ID = e.actSeq
+		items[i].ID = 0
 		items[i].RootID = root.ID
 		items[i].RootName = root.Name
 		if items[i].Time == 0 {
 			items[i].Time = now
 		}
-		e.acts = append(e.acts, items[i])
 	}
-	if len(e.acts) > 500 {
-		e.acts = append([]model.Activity(nil), e.acts[len(e.acts)-500:]...)
+	if err := e.st.AddActivities(items); err != nil {
+		log.Printf("[activities] 写入变更动态失败: %v", err)
 	}
-	e.actMu.Unlock()
-	return items
 }
 
-// GetActivities 返回最近的变更动态（新 -> 旧）。
+// GetActivities 从 SQLite 返回最近的变更动态（新 -> 旧），重启后仍可读取历史记录。
 func (e *Engine) GetActivities(limit int) []model.Activity {
 	if limit <= 0 {
 		limit = 100
 	}
-	if limit > 500 {
-		limit = 500
+	if limit > store.MaxActivities {
+		limit = store.MaxActivities
 	}
-	e.actMu.Lock()
-	defer e.actMu.Unlock()
-	n := len(e.acts)
-	if n > limit {
-		n = limit
-	}
-	out := make([]model.Activity, 0, n)
-	for i := len(e.acts) - 1; i >= 0 && len(out) < limit; i-- {
-		out = append(out, e.acts[i])
+	out, err := e.st.ListActivities(limit)
+	if err != nil {
+		log.Printf("[activities] 读取变更动态失败: %v", err)
+		return []model.Activity{}
 	}
 	return out
 }

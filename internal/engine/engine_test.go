@@ -381,6 +381,79 @@ func TestRootMissingAndRescan(t *testing.T) {
 	waitRoot(t, eng, view.ID, 77, 1, 1)
 }
 
+func TestActivitiesPersistAcrossRestart(t *testing.T) {
+	base := t.TempDir()
+	dataDir := filepath.Join(base, "appdata")
+	rootDir := filepath.Join(base, "root")
+	if err := os.MkdirAll(rootDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(rootDir, "a.txt"), 120)
+	dbPath := filepath.Join(dataDir, "cache.db")
+
+	st1, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng1 := New(st1, dataDir, func(string, any) {})
+	if err := eng1.Start(); err != nil {
+		t.Fatal(err)
+	}
+	view, err := eng1.AddRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRoot(t, eng1, view.ID, 120, 1, 1)
+
+	added := filepath.Join(rootDir, "b.txt")
+	mustWrite(t, added, 55)
+	waitFor(t, "新增文件动态写入 SQLite", 5*time.Second, func() bool {
+		for _, a := range eng1.GetActivities(50) {
+			if a.Path == added && a.Kind == "created" && a.Size == 55 {
+				return true
+			}
+		}
+		return false
+	})
+	before := eng1.GetActivities(50)
+	eng1.Stop()
+	if err := st1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 重新打开同一个数据库并启动新引擎，模拟软件重启。
+	st2, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng2 := New(st2, dataDir, func(string, any) {})
+	if err := eng2.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		eng2.Stop()
+		_ = st2.Close()
+	}()
+
+	after := eng2.GetActivities(50)
+	if len(after) < len(before) {
+		t.Fatalf("after restart activities len=%d, want at least %d", len(after), len(before))
+	}
+	found := false
+	for _, a := range after {
+		if a.Path == added && a.Kind == "created" && a.Size == 55 && a.RootID == view.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("restart lost activity for %s: %+v", added, after)
+	}
+	if after[0].ID != before[0].ID {
+		t.Fatalf("activity id not preserved across restart: before=%d after=%d", before[0].ID, after[0].ID)
+	}
+}
+
 func makeSearch(q string, rootID int64, scope, kind, sort string) model.SearchRequest {
 	return model.SearchRequest{
 		Query:     q,
