@@ -91,25 +91,28 @@ func TestCategoryCRUDAddDetailAndCleanup(t *testing.T) {
 	if len(detail.Items) != 3 {
 		t.Fatalf("分类条目数 = %d, 期望 3", len(detail.Items))
 	}
-	if detail.TotalFiles != 4 {
-		t.Fatalf("文件数 = %d, 期望 4", detail.TotalFiles)
+	// 分类只维护直接加入的条目：不应统计目录内部的文件、子目录或大小。
+	if detail.TotalFiles != 1 {
+		t.Fatalf("直接文件数 = %d, 期望 1（不应统计目录内部文件）", detail.TotalFiles)
 	}
-	if detail.TotalDirs != 3 {
-		t.Fatalf("子目录数 = %d, 期望 3", detail.TotalDirs)
+	if detail.TotalDirs != 2 {
+		t.Fatalf("直接目录数 = %d, 期望 2（不应统计目录内部子目录）", detail.TotalDirs)
 	}
-	if detail.TotalSize != 5+5+2+6 {
-		t.Fatalf("总大小 = %d, 期望 18", detail.TotalSize)
+	if detail.TotalSize != 6 {
+		t.Fatalf("直接文件总大小 = %d, 期望 6（不应统计目录内部大小）", detail.TotalSize)
 	}
-	names := map[string]bool{}
-	for _, en := range detail.Entries {
-		names[en.Name] = true
-		if en.Kind == "dir" && en.Depth != 1 && en.Name != "deep" {
-			t.Fatalf("子目录深度异常: %+v", en)
+	for _, it := range detail.Items {
+		if !it.Exists {
+			t.Fatalf("条目应存在: %+v", it)
 		}
-	}
-	for _, want := range []string{"sub1", "sub2", "a.txt", "b.bin", "deep", "c.txt", "direct.txt"} {
-		if !names[want] {
-			t.Fatalf("分类内容缺少 %q: %+v", want, names)
+		if it.ItemType == "dir" && it.Size != 0 {
+			t.Fatalf("目录条目不应统计大小: %+v", it)
+		}
+		if it.ItemType == "dir" && it.Name != "folderA" && it.Name != "folderB" {
+			t.Fatalf("出现非直接加入的目录条目: %+v", it)
+		}
+		if it.ItemType == "file" && (it.Name != "direct.txt" || it.Size != 6) {
+			t.Fatalf("直接文件条目异常: %+v", it)
 		}
 	}
 
@@ -161,8 +164,8 @@ func TestCategoryCRUDAddDetailAndCleanup(t *testing.T) {
 	if len(after.Items) != 2 {
 		t.Fatalf("清理后分类应保留两个目录条目，实际 %d", len(after.Items))
 	}
-	if len(after.Entries) != 0 || after.TotalFiles != 0 || after.TotalSize != 0 {
-		t.Fatalf("清理后分类内容应为空: %+v", after)
+	if after.TotalDirs != 2 || after.TotalFiles != 0 || after.TotalSize != 0 {
+		t.Fatalf("清理后应仅保留两个直接目录条目: %+v", after)
 	}
 
 	// 保护路径：包含程序数据目录的父目录必须拒绝清理且不删除任何内容。

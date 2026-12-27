@@ -283,7 +283,7 @@ func (a *App) RemoveCategoryItem(categoryID, itemID int64) error {
 	return eng.RemoveCategoryItem(categoryID, itemID)
 }
 
-// GetCategoryDetail 返回分类条目及其递归目录/文件信息。
+// GetCategoryDetail 返回分类中直接加入的目录/文件条目（不展开目录内部内容）。
 func (a *App) GetCategoryDetail(categoryID int64) (model.CategoryDetail, error) {
 	eng, err := a.readyEngine()
 	if err != nil {

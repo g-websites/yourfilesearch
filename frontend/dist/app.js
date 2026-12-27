@@ -230,8 +230,7 @@
       loadingList: false,
       loadingDetail: false,
       detailSeq: 0,
-      query: '',
-      itemFilter: 0
+      query: ''
     },
     activities: [],
     unread: 0,
@@ -1442,14 +1441,12 @@
     return null;
   }
 
-  function categoryEntriesFiltered(detail) {
-    const entries = (detail && detail.entries) ? detail.entries : [];
+  function categoryItemsFiltered(detail) {
+    const items = (detail && detail.items) ? detail.items : [];
     const q = (state.category.query || '').trim().toLowerCase();
-    const itemFilter = state.category.itemFilter;
-    return entries.filter(function (en) {
-      if (itemFilter && en.itemId !== itemFilter) return false;
-      if (!q) return true;
-      return String(en.name || '').toLowerCase().indexOf(q) >= 0 || String(en.path || '').toLowerCase().indexOf(q) >= 0;
+    if (!q) return items;
+    return items.filter(function (it) {
+      return String(it.name || '').toLowerCase().indexOf(q) >= 0 || String(it.path || '').toLowerCase().indexOf(q) >= 0;
     });
   }
 
@@ -1471,84 +1468,55 @@
     }).join('');
   }
 
-  function renderCategoryItemRow(it) {
+  function renderCategoryEntryRow(it, q) {
     const isDir = it.itemType === 'dir';
-    const active = state.category.itemFilter === it.id;
-    const metaParts = [];
-    if (!it.exists) metaParts.push('路径不存在');
-    else if (it.error) metaParts.push(it.error);
-    else if (isDir) {
-      metaParts.push(fmtCount(it.fileCount) + ' 个文件');
-      metaParts.push(fmtCount(it.dirCount) + ' 个子目录');
-      metaParts.push(fmtSize(it.size));
-    } else {
-      metaParts.push(fmtSize(it.size));
-      metaParts.push(fmtDate(it.mtime));
-    }
-    return '<div class="cat-item-row' + (active ? ' active' : '') + '" data-action="cat-item-filter" data-item-id="' + it.id + '" title="' + esc(it.path) + '">' +
-      '<span class="cat-item-ico ' + (isDir ? 'dir' : 'file') + '">' + icon(isDir ? 'folder' : 'file') + '</span>' +
-      '<div class="cat-item-main">' +
-        '<div class="cat-item-name">' + esc(it.name) + '<span class="cat-item-kind">' + (isDir ? '目录' : '文件') + '</span></div>' +
-        '<div class="cat-item-path">' + esc(it.path) + '</div>' +
-        '<div class="cat-item-meta">' + esc(metaParts.join(' · ')) + '</div>' +
+    const name = it.name || '';
+    const dot = name.lastIndexOf('.');
+    const ext = (!isDir && dot > 0) ? name.slice(dot + 1).toLowerCase() : '';
+    const cat = isDir ? 'dir' : fileCategory(ext);
+    const badge = isDir
+      ? '<div class="file-badge cat-dir">' + icon('folder') + '</div>'
+      : '<div class="file-badge cat-' + cat + '">' + esc((ext || 'file').slice(0, 4).toUpperCase()) + '</div>';
+    let stateText = isDir ? '目录' : '文件';
+    if (!it.exists) stateText = '路径不存在';
+    else if (it.error) stateText = it.error;
+    const showDate = it.exists && !it.error;
+    const metaRight = showDate ? fmtDate(it.mtime) : '';
+    const nameHtml = q ? highlightName(name, q) : esc(name);
+    const sizeHtml = (!isDir && showDate) ? sizeSmallHTML(it.size) : '<span class="cat-entry-size-dim">—</span>';
+    return '<div class="cat-entry-row" data-action="cat-entry-open" data-kind="' + esc(it.itemType) + '" data-path="' + esc(it.path) + '" title="' + esc(it.path) + '">' +
+      badge +
+      '<div class="cat-entry-main">' +
+        '<div class="cat-entry-name">' + nameHtml + '</div>' +
+        '<div class="cat-entry-path">' + esc(it.path) + '</div>' +
       '</div>' +
-      '<div class="cat-item-actions">' +
-        (it.exists ? '<button class="cat-icon-btn" data-action="cat-locate-item" data-path="' + esc(it.path) + '" title="在资源管理器中定位">' + icon('locate') + '</button>' : '') +
+      '<div class="cat-entry-size">' + sizeHtml + '</div>' +
+      '<div class="cat-entry-meta"><span>' + esc(stateText) + '</span>' + (metaRight ? '<span>' + esc(metaRight) + '</span>' : '') + '</div>' +
+      '<div class="cat-entry-actions">' +
+        (it.exists ? '<button class="cat-icon-btn" data-action="cat-locate-entry" data-path="' + esc(it.path) + '" title="在资源管理器中定位">' + icon('locate') + '</button>' : '') +
         '<button class="cat-icon-btn danger" data-action="cat-remove-item" data-item-id="' + it.id + '" title="移出分类（不删除磁盘文件）">' + icon('trash') + '</button>' +
       '</div>' +
     '</div>';
   }
 
-  function renderCategoryEntryRow(e, q) {
-    const isDir = e.kind === 'dir';
-    const cat = isDir ? 'dir' : fileCategory(e.ext);
-    const badge = isDir
-      ? '<div class="file-badge cat-dir">' + icon('folder') + '</div>'
-      : '<div class="file-badge cat-' + cat + '">' + esc((e.ext || 'file').slice(0, 4).toUpperCase()) + '</div>';
-    const kindMeta = isDir
-      ? '文件夹 · ' + fmtCount(e.fileCount || 0) + ' 文件 · ' + fmtCount(e.dirCount || 0) + ' 子目录'
-      : '文件';
-    const depth = Math.max(0, Math.min(Number(e.depth) || 0, 12));
-    const nameHtml = q ? highlightName(e.name, q) : esc(e.name);
-    return '<div class="cat-entry-row" data-action="cat-entry-open" data-kind="' + esc(e.kind) + '" data-path="' + esc(e.path) + '" title="' + esc(e.path) + '">' +
-      '<span class="cat-entry-indent" style="width:' + (depth * 16) + 'px"></span>' +
-      badge +
-      '<div class="cat-entry-main">' +
-        '<div class="cat-entry-name">' + nameHtml + '</div>' +
-        '<div class="cat-entry-path">' + esc(e.parentPath || '') + '</div>' +
-      '</div>' +
-      '<div class="cat-entry-size">' + sizeSmallHTML(e.size) + '</div>' +
-      '<div class="cat-entry-meta"><span>' + esc(kindMeta) + '</span><span>' + esc(fmtDate(e.mtime)) + '</span></div>' +
-      '<button class="row-locate" data-action="cat-locate-entry" data-path="' + esc(e.path) + '" title="在资源管理器中定位">' + icon('locate') + '</button>' +
-    '</div>';
-  }
-
-  function renderCategoryEntriesHTML() {
+  function renderCategoryItemsHTML() {
     const detail = state.category.detail;
     if (!detail) return '';
-    const list = categoryEntriesFiltered(detail);
-    let html = '';
-    if (detail.truncated) {
-      html += '<div class="cat-trunc-note">该分类内容较多，仅展开前 ' + fmtCount(MaxCategoryEntriesForUI()) + ' 项目录/文件信息；可在上方搜索缩小范围或按目录条目筛选。</div>';
-    }
+    const list = categoryItemsFiltered(detail);
+    const q = (state.category.query || '').trim();
     if (!list.length) {
-      const hasFilter = !!(state.category.query.trim() || state.category.itemFilter);
-      const text = hasFilter ? '当前筛选条件下没有匹配的目录或文件' : (detail.items.length ? '分类内目录为空，或仅包含空条目' : '还没有加入文件或目录');
-      html += '<div class="empty-panel"><span class="cat-empty-ico">' + icon('search') + '</span><div>' + esc(text) + '</div></div>';
-      return html;
+      const text = q ? '当前检索条件下没有匹配的目录或文件' : '还没有加入目录或文件，点击上方「添加目录」或「添加文件」';
+      return '<div class="empty-panel"><span class="cat-empty-ico">' + icon(q ? 'search' : 'tag') + '</span><div>' + esc(text) + '</div></div>';
     }
-    html += list.map(function (e) { return renderCategoryEntryRow(e, (state.category.query || '').trim()); }).join('');
-    return html;
+    return list.map(function (it) { return renderCategoryEntryRow(it, q); }).join('');
   }
-
-  function MaxCategoryEntriesForUI() { return 5000; }
 
   function catEntriesCountText() {
     const detail = state.category.detail;
     if (!detail) return '';
-    const total = (detail.entries || []).length;
-    const shown = categoryEntriesFiltered(detail).length;
-    if (shown === total) return '共 ' + fmtCount(total) + ' 项内容';
+    const total = (detail.items || []).length;
+    const shown = categoryItemsFiltered(detail).length;
+    if (shown === total) return '共 ' + fmtCount(total) + ' 项';
     return '显示 ' + fmtCount(shown) + ' / ' + fmtCount(total) + ' 项';
   }
 
@@ -1566,14 +1534,10 @@
     }
     const items = detail.items || [];
     const hasItems = items.length > 0;
-    const filterItem = state.category.itemFilter ? items.filter(function (it) { return it.id === state.category.itemFilter; })[0] : null;
-    const chip = filterItem
-      ? '<button class="scope-chip" data-action="cat-clear-item-filter" title="清除条目筛选"><span class="scope-ico">' + icon(filterItem.itemType === 'dir' ? 'folderOpen' : 'file') + '</span><span class="scope-label">仅看 ' + esc(filterItem.name) + '</span><span class="scope-x" aria-hidden="true">×</span></button>'
-      : '';
     return '<div class="panel-head cat-detail-head">' +
         '<div class="cat-detail-title">' +
           '<h2 class="panel-title">' + icon('tag') + '<span class="cat-title-text">' + esc(cat.name) + '</span></h2>' +
-          '<div class="cat-detail-sub">' + fmtCount(items.length) + ' 个加入条目 · 分类内目录与文件信息实时读取</div>' +
+          '<div class="cat-detail-sub">' + fmtCount(items.length) + ' 个指定条目 · 不展开目录内部内容</div>' +
         '</div>' +
         '<div class="cat-head-actions">' +
           '<button class="cat-act-btn primary" data-action="cat-add-dir">' + icon('folder') + '<span>添加目录</span></button>' +
@@ -1585,25 +1549,16 @@
       '</div>' +
       '<div class="cat-summary-row">' +
         '<div class="cat-stat"><span>加入条目</span><strong>' + fmtCount(items.length) + '</strong></div>' +
-        '<div class="cat-stat"><span>子目录</span><strong>' + fmtCount(detail.totalDirs) + '</strong></div>' +
+        '<div class="cat-stat"><span>目录</span><strong>' + fmtCount(detail.totalDirs) + '</strong></div>' +
         '<div class="cat-stat"><span>文件</span><strong>' + fmtCount(detail.totalFiles) + '</strong></div>' +
-        '<div class="cat-stat"><span>总大小</span><strong>' + esc(fmtSize(detail.totalSize)) + '</strong></div>' +
-        (detail.truncated ? '<div class="cat-stat warn"><span>内容过多</span><strong>已截断</strong></div>' : '') +
-      '</div>' +
-      '<div class="cat-items-block">' +
-        '<div class="cat-block-head"><span>已加入的目录与文件</span><span class="cat-block-hint">点击条目可筛选下方内容</span></div>' +
-        (hasItems
-          ? '<div class="cat-items-scroll">' + items.map(renderCategoryItemRow).join('') + '</div>'
-          : '<div class="cat-items-empty">还没有加入文件或目录，点击上方「添加目录」或「添加文件」</div>') +
       '</div>' +
       '<div class="cat-content-bar">' +
-        '<div class="cat-search-wrap">' + icon('search') + '<input id="catSearchInput" type="text" autocomplete="off" spellcheck="false" placeholder="在分类中检索目录、文件名或路径…" value="' + esc(state.category.query || '') + '" aria-label="分类内检索">' +
+        '<div class="cat-search-wrap">' + icon('search') + '<input id="catSearchInput" type="text" autocomplete="off" spellcheck="false" placeholder="在已加入的目录与文件中检索名称或路径…" value="' + esc(state.category.query || '') + '" aria-label="分类内检索">' +
           (state.category.query ? '<button class="cat-search-clear" data-action="cat-clear-query" title="清除检索" aria-label="清除检索">×</button>' : '') +
         '</div>' +
         '<span class="cat-result-count" id="catResultCount">' + esc(catEntriesCountText()) + '</span>' +
-        chip +
       '</div>' +
-      '<div class="cat-entry-scroll" id="catEntries">' + renderCategoryEntriesHTML() + '</div>';
+      '<div class="cat-entry-scroll" id="catEntries">' + renderCategoryItemsHTML() + '</div>';
   }
 
   function renderCategoryView() {
@@ -1670,7 +1625,6 @@
     if (id === state.category.selectedId && state.category.detail) return;
     state.category.selectedId = id;
     state.category.query = '';
-    state.category.itemFilter = 0;
     state.category.detail = null;
     await loadCategoryDetail(id, {});
   }
@@ -1683,7 +1637,6 @@
     clearSearchInput(true);
     state.view = 'category';
     state.category.query = '';
-    state.category.itemFilter = 0;
     state.category.loadingList = true;
     renderRoots();
     renderContent();
@@ -1743,7 +1696,6 @@
       state.category.selectedId = state.category.list.length ? state.category.list[0].id : null;
       state.category.detail = null;
       state.category.query = '';
-      state.category.itemFilter = 0;
       state.category.loadingDetail = false;
       renderContent();
       if (state.category.selectedId != null) await loadCategoryDetail(state.category.selectedId, {});
@@ -1756,7 +1708,7 @@
   function updateCategoryEntriesDOM() {
     const el = $('catEntries');
     if (!el || state.view !== 'category') return;
-    el.innerHTML = renderCategoryEntriesHTML();
+    el.innerHTML = renderCategoryItemsHTML();
     const countEl = $('catResultCount');
     if (countEl) countEl.textContent = catEntriesCountText();
     const wrap = el.parentNode ? el.parentNode.querySelector('.cat-search-wrap') : null;
@@ -1777,11 +1729,6 @@
         clear.remove();
       }
     }
-  }
-
-  function toggleCategoryItemFilter(itemId) {
-    state.category.itemFilter = state.category.itemFilter === itemId ? 0 : itemId;
-    renderContent();
   }
 
   function scheduleCategoryRefresh() {
@@ -1816,7 +1763,6 @@
     if (!item) return;
     try {
       await api('RemoveCategoryItem', cat.id, itemId);
-      if (state.category.itemFilter === itemId) state.category.itemFilter = 0;
       toast('已从分类移出「' + item.name + '」（磁盘文件未删除）', 'success', 3000);
       await reloadSelectedCategory();
     } catch (e) {
@@ -1864,7 +1810,6 @@
           state.category.selectedId = created.id;
           state.category.detail = null;
           state.category.query = '';
-          state.category.itemFilter = 0;
           toast('已创建分类「' + created.name + '」', 'success', 2400);
           renderContent();
           await loadCategoryDetail(created.id, { silent: true });
@@ -2704,15 +2649,10 @@
       openDeleteCategoryModal();
     } else if (action === 'cat-clear') {
       openClearCategoryModal();
-    } else if (action === 'cat-item-filter') {
-      toggleCategoryItemFilter(Number(actionEl.dataset.itemId));
-    } else if (action === 'cat-clear-item-filter') {
-      state.category.itemFilter = 0;
-      renderContent();
     } else if (action === 'cat-remove-item') {
       e.stopPropagation();
       removeCategoryItem(Number(actionEl.dataset.itemId));
-    } else if (action === 'cat-locate-item' || action === 'cat-locate-entry') {
+    } else if (action === 'cat-locate-entry') {
       e.stopPropagation();
       if (actionEl.dataset.path) locateInExplorer(actionEl.dataset.path, true);
     } else if (action === 'cat-entry-open') {

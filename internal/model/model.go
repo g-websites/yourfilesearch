@@ -192,42 +192,23 @@ type CategoryItem struct {
 	AddedAt    int64  `json:"addedAt"`
 }
 
-// CategoryItemView 是分类条目附带磁盘最新统计后的展示结构。
+// CategoryItemView 是分类条目附带磁盘存在状态后的展示结构。
+// 目录条目只记录路径引用，不展开也不统计目录内部内容；Size 仅对直接加入的文件有效。
 type CategoryItemView struct {
 	CategoryItem
-	Exists    bool   `json:"exists"`
-	Size      int64  `json:"size"`
-	FileCount int64  `json:"fileCount"`
-	DirCount  int64  `json:"dirCount"`
-	Mtime     int64  `json:"mtime"`
-	Error     string `json:"error,omitempty"`
+	Exists bool   `json:"exists"`
+	Size   int64  `json:"size"`
+	Mtime  int64  `json:"mtime"`
+	Error  string `json:"error,omitempty"`
 }
 
-// CategoryEntry 是分类条目下的目录/文件信息（目录条目递归展开）。
-type CategoryEntry struct {
-	ItemID     int64  `json:"itemId"`
-	Path       string `json:"path"`
-	ParentPath string `json:"parentPath"`
-	Name       string `json:"name"`
-	Kind       string `json:"kind"` // dir | file
-	Ext        string `json:"ext"`
-	Size       int64  `json:"size"`
-	Mtime      int64  `json:"mtime"`
-	Depth      int    `json:"depth"`
-	FileCount  int64  `json:"fileCount,omitempty"`
-	DirCount   int64  `json:"dirCount,omitempty"`
-}
-
-// CategoryDetail 是某个分类的完整详情：加入的条目、递归内容与汇总统计。
+// CategoryDetail 是某个分类的完整详情：仅包含已加入的目录/文件条目与条目级汇总。
 type CategoryDetail struct {
-	Category     CategoryView       `json:"category"`
-	Items        []CategoryItemView `json:"items"`
-	Entries      []CategoryEntry    `json:"entries"`
-	TotalDirs    int64              `json:"totalDirs"`
-	TotalFiles   int64              `json:"totalFiles"`
-	TotalSize    int64              `json:"totalSize"`
-	EntriesTotal int                `json:"entriesTotal"`
-	Truncated    bool               `json:"truncated"`
+	Category   CategoryView       `json:"category"`
+	Items      []CategoryItemView `json:"items"`
+	TotalDirs  int64              `json:"totalDirs"`
+	TotalFiles int64              `json:"totalFiles"`
+	TotalSize  int64              `json:"totalSize"`
 }
 
 // CategoryCleanupFailure 是全部清理时某个目标失败的原因。

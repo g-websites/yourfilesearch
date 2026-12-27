@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,9 +15,6 @@ import (
 
 // ErrCategoryNotFound 表示分类不存在。
 var ErrCategoryNotFound = errors.New("分类不存在或已被删除")
-
-// MaxCategoryEntries 是单次分类详情最多展开的目录/文件信息条数。
-const MaxCategoryEntries = 5000
 
 func cleanCategoryName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
@@ -146,120 +142,8 @@ func (e *Engine) RemoveCategoryItem(categoryID, itemID int64) error {
 	return nil
 }
 
-type categoryWalkNode struct {
-	entry    model.CategoryEntry
-	children []*categoryWalkNode
-}
-
-type categoryWalkStats struct {
-	size  int64
-	files int64
-	dirs  int64
-}
-
-type categoryDetailBuilder struct {
-	itemID    int64
-	limit     int
-	scanned   int
-	truncated bool
-	entries   []model.CategoryEntry
-}
-
-func (b *categoryDetailBuilder) build(dir string, depth int) ([]*categoryWalkNode, categoryWalkStats, error) {
-	var stats categoryWalkStats
-	read, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, stats, err
-	}
-	dirNodes := make([]*categoryWalkNode, 0)
-	fileNodes := make([]*categoryWalkNode, 0)
-	for _, ent := range read {
-		if b.scanned >= b.limit {
-			b.truncated = true
-			break
-		}
-		b.scanned++
-		full := filepath.Join(dir, ent.Name())
-		info, ierr := ent.Info()
-		if ierr != nil {
-			continue
-		}
-		if ent.IsDir() {
-			children, cs, rerr := b.build(full, depth+1)
-			if rerr != nil {
-				// 子目录不可读时保留占位信息，不中断其他内容展示。
-				cs = categoryWalkStats{}
-			}
-			stats.size += cs.size
-			stats.files += cs.files
-			stats.dirs += cs.dirs + 1
-			node := &categoryWalkNode{
-				entry: model.CategoryEntry{
-					ItemID:     b.itemID,
-					Path:       full,
-					ParentPath: dir,
-					Name:       ent.Name(),
-					Kind:       "dir",
-					Size:       cs.size,
-					Mtime:      info.ModTime().UnixMilli(),
-					Depth:      depth,
-					FileCount:  cs.files,
-					DirCount:   cs.dirs,
-				},
-				children: children,
-			}
-			dirNodes = append(dirNodes, node)
-		} else {
-			size := info.Size()
-			stats.size += size
-			stats.files++
-			ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(ent.Name())), ".")
-			fileNodes = append(fileNodes, &categoryWalkNode{
-				entry: model.CategoryEntry{
-					ItemID:     b.itemID,
-					Path:       full,
-					ParentPath: dir,
-					Name:       ent.Name(),
-					Kind:       "file",
-					Ext:        ext,
-					Size:       size,
-					Mtime:      info.ModTime().UnixMilli(),
-					Depth:      depth,
-				},
-			})
-		}
-	}
-	sort.Slice(dirNodes, func(i, j int) bool {
-		a, c := dirNodes[i].entry, dirNodes[j].entry
-		if a.Size != c.Size {
-			return a.Size > c.Size
-		}
-		return strings.ToLower(a.Name) < strings.ToLower(c.Name)
-	})
-	sort.Slice(fileNodes, func(i, j int) bool {
-		a, c := fileNodes[i].entry, fileNodes[j].entry
-		if a.Size != c.Size {
-			return a.Size > c.Size
-		}
-		return strings.ToLower(a.Name) < strings.ToLower(c.Name)
-	})
-	return append(dirNodes, fileNodes...), stats, nil
-}
-
-func (b *categoryDetailBuilder) flatten(nodes []*categoryWalkNode) {
-	for _, n := range nodes {
-		if len(b.entries) >= b.limit {
-			b.truncated = true
-			return
-		}
-		b.entries = append(b.entries, n.entry)
-		if len(n.children) > 0 {
-			b.flatten(n.children)
-		}
-	}
-}
-
-// GetCategoryDetail 返回分类条目及其目录下递归展开的全部目录/文件信息。
+// GetCategoryDetail 返回分类中直接加入的目录/文件条目。
+// 分类只维护指定条目本身：不读取目录内部内容，也不递归展开子目录与文件。
 func (e *Engine) GetCategoryDetail(categoryID int64) (model.CategoryDetail, error) {
 	cat, err := e.st.GetCategory(categoryID)
 	if err != nil {
@@ -275,9 +159,7 @@ func (e *Engine) GetCategoryDetail(categoryID int64) (model.CategoryDetail, erro
 	detail := model.CategoryDetail{
 		Category: cat,
 		Items:    make([]model.CategoryItemView, 0, len(rawItems)),
-		Entries:  make([]model.CategoryEntry, 0),
 	}
-	builder := &categoryDetailBuilder{limit: MaxCategoryEntries, entries: detail.Entries}
 	for _, it := range rawItems {
 		view := model.CategoryItemView{CategoryItem: it}
 		info, lerr := os.Lstat(it.Path)
@@ -291,53 +173,30 @@ func (e *Engine) GetCategoryDetail(categoryID int64) (model.CategoryDetail, erro
 		view.Exists = true
 		view.Mtime = info.ModTime().UnixMilli()
 		if info.Mode()&os.ModeSymlink != 0 {
-			view.Error = "符号链接不展开"
+			view.Error = "符号链接不支持"
 			detail.Items = append(detail.Items, view)
 			continue
 		}
-		if info.IsDir() {
-			builder.itemID = it.ID
-			nodes, stats, rerr := builder.build(it.Path, 1)
-			if rerr != nil {
-				view.Error = rerr.Error()
+		if it.ItemType == "dir" {
+			if !info.IsDir() {
+				view.Error = "路径已变为文件"
+				detail.Items = append(detail.Items, view)
+				continue
 			}
-			view.Size = stats.size
-			view.FileCount = stats.files
-			view.DirCount = stats.dirs
-			if len(nodes) > 0 {
-				builder.flatten(nodes)
-			}
-			detail.TotalSize += stats.size
-			detail.TotalFiles += stats.files
-			detail.TotalDirs += stats.dirs
+			// 目录条目只确认目录本身存在，不统计其内部的文件和子目录。
+			detail.TotalDirs++
 		} else {
-			view.Size = info.Size()
-			view.FileCount = 0
-			view.DirCount = 0
-			detail.TotalSize += info.Size()
-			detail.TotalFiles++
-			if len(builder.entries) < builder.limit {
-				ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(it.Name)), ".")
-				builder.entries = append(builder.entries, model.CategoryEntry{
-					ItemID:     it.ID,
-					Path:       it.Path,
-					ParentPath: filepath.Dir(it.Path),
-					Name:       it.Name,
-					Kind:       "file",
-					Ext:        ext,
-					Size:       info.Size(),
-					Mtime:      info.ModTime().UnixMilli(),
-					Depth:      0,
-				})
-			} else {
-				builder.truncated = true
+			if info.IsDir() {
+				view.Error = "路径已变为目录"
+				detail.Items = append(detail.Items, view)
+				continue
 			}
+			view.Size = info.Size()
+			detail.TotalFiles++
+			detail.TotalSize += info.Size()
 		}
 		detail.Items = append(detail.Items, view)
 	}
-	detail.Entries = builder.entries
-	detail.EntriesTotal = len(detail.Entries)
-	detail.Truncated = builder.truncated
 	detail.Category.ItemCount = len(detail.Items)
 	return detail, nil
 }

@@ -2879,7 +2879,6 @@ kbd {
 
 .cat-detail-panel > .panel-head,
 .cat-detail-panel > .cat-summary-row,
-.cat-detail-panel > .cat-items-block,
 .cat-detail-panel > .cat-content-bar {
   flex: 0 0 auto;
 }
@@ -3332,6 +3331,17 @@ kbd {
 .cat-entry-size {
   flex: 0 0 86px;
   text-align: right;
+}
+
+.cat-entry-size-dim {
+  color: var(--muted-2);
+}
+
+.cat-entry-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .cat-entry-meta {
