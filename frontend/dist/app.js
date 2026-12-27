@@ -463,9 +463,9 @@
     const totalFiles = state.roots.reduce(function (a, r) { return a + (r.totalFiles || 0); }, 0);
     const watching = state.roots.filter(function (r) { return r.watching && !r.missing; }).length;
     const dataDir = state.info && state.info.dataDir ? state.info.dataDir : '';
-    let html = '<div class="side-foot-row"><span>缓存总占用</span><strong>' + esc(fmtSize(totalSize)) + '</strong></div>' +
-      '<div class="side-foot-row"><span>已缓存文件</span><strong>' + fmtCount(totalFiles) + '</strong></div>' +
-      '<div class="side-foot-row"><span>监听目录</span><strong>' + watching + ' / ' + state.roots.length + '</strong></div>';
+    let html = '<div class="side-foot-row"><span>监听目录</span><strong>' + watching + ' / ' + state.roots.length + '</strong></div>' +
+      '<div class="side-foot-row"><span>监听目录总大小</span><strong>' + esc(fmtSize(totalSize)) + '</strong></div>' +
+      '<div class="side-foot-row"><span>已监听文件</span><strong>' + fmtCount(totalFiles) + '</strong></div>';
     if (dataDir) {
       html += '<div class="side-foot-row"><span>本地数据目录</span><button class="link-btn" id="btnOpenData">打开</button></div>' +
         '<div class="data-dir" id="dataDirText" title="' + esc(dataDir) + '">' + esc(dataDir) + '</div>';
