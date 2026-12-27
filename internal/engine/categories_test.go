@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"yourfilesearch/internal/scanner"
 	"yourfilesearch/internal/store"
 )
 
@@ -91,25 +93,29 @@ func TestCategoryCRUDAddDetailAndCleanup(t *testing.T) {
 	if len(detail.Items) != 3 {
 		t.Fatalf("分类条目数 = %d, 期望 3", len(detail.Items))
 	}
-	// 分类只维护直接加入的条目：不应统计目录内部的文件、子目录或大小。
+	// 分类只维护直接加入的条目列表，不展开内部文件和子目录；
+	// 但目录条目需要展示占用大小（未命中检索缓存时兜底统计磁盘大小）。
 	if detail.TotalFiles != 1 {
 		t.Fatalf("直接文件数 = %d, 期望 1（不应统计目录内部文件）", detail.TotalFiles)
 	}
 	if detail.TotalDirs != 2 {
 		t.Fatalf("直接目录数 = %d, 期望 2（不应统计目录内部子目录）", detail.TotalDirs)
 	}
-	if detail.TotalSize != 6 {
-		t.Fatalf("直接文件总大小 = %d, 期望 6（不应统计目录内部大小）", detail.TotalSize)
+	if detail.TotalSize != 10+2+6 {
+		t.Fatalf("总占用大小 = %d, 期望 18（两个目录占用 + 直接文件大小）", detail.TotalSize)
 	}
 	for _, it := range detail.Items {
 		if !it.Exists {
 			t.Fatalf("条目应存在: %+v", it)
 		}
-		if it.ItemType == "dir" && it.Size != 0 {
-			t.Fatalf("目录条目不应统计大小: %+v", it)
-		}
 		if it.ItemType == "dir" && it.Name != "folderA" && it.Name != "folderB" {
 			t.Fatalf("出现非直接加入的目录条目: %+v", it)
+		}
+		if it.ItemType == "dir" && it.Name == "folderA" && it.Size != 10 {
+			t.Fatalf("folderA 目录占用大小 = %d, 期望 10", it.Size)
+		}
+		if it.ItemType == "dir" && it.Name == "folderB" && it.Size != 2 {
+			t.Fatalf("folderB 目录占用大小 = %d, 期望 2", it.Size)
 		}
 		if it.ItemType == "file" && (it.Name != "direct.txt" || it.Size != 6) {
 			t.Fatalf("直接文件条目异常: %+v", it)
@@ -208,5 +214,55 @@ func TestCategoryCRUDAddDetailAndCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(tmp); err != nil {
 		t.Fatalf("删除分类/清理不应删除父目录: %v", err)
+	}
+}
+
+func TestCategoryDirSizePrefersScannedCache(t *testing.T) {
+	eng, st, tmp := newCategoryTestEnv(t)
+	folder := filepath.Join(tmp, "work", "cached")
+	writeTestFile(t, filepath.Join(folder, "a.txt"), []byte("12345"))
+
+	cat, err := eng.CreateCategory("缓存大小")
+	if err != nil {
+		t.Fatalf("创建分类失败: %v", err)
+	}
+	if _, err := eng.AddCategoryItem(cat.ID, folder); err != nil {
+		t.Fatalf("加入分类失败: %v", err)
+	}
+
+	// 模拟已监听检索目录的扫描缓存：缓存中的递归大小与磁盘实际大小不同，
+	// 分类详情应直接采用缓存中的大小，而不是重新扫描磁盘。
+	root, err := st.InsertRoot(folder, "cached", time.Now().UnixMilli())
+	if err != nil {
+		t.Fatalf("插入检索根失败: %v", err)
+	}
+	node := &scanner.Node{
+		Path:        root.Path,
+		Name:        root.Name,
+		Size:        4242,
+		OwnSize:     4242,
+		FileCount:   1,
+		DirectFiles: 1,
+		Mtime:       time.Now().UnixMilli(),
+	}
+	if err := st.ReplaceRootSnapshot(root.ID, node, time.Now().UnixMilli()); err != nil {
+		t.Fatalf("写入扫描缓存失败: %v", err)
+	}
+	eng.mu.Lock()
+	eng.states[root.ID] = &rootState{root: root}
+	eng.mu.Unlock()
+
+	detail, err := eng.GetCategoryDetail(cat.ID)
+	if err != nil {
+		t.Fatalf("读取分类详情失败: %v", err)
+	}
+	if len(detail.Items) != 1 {
+		t.Fatalf("分类条目数 = %d, 期望 1", len(detail.Items))
+	}
+	if detail.Items[0].Size != 4242 {
+		t.Fatalf("目录大小应优先取自检索缓存 4242，实际 %d", detail.Items[0].Size)
+	}
+	if detail.TotalSize != 4242 {
+		t.Fatalf("总占用大小 = %d, 期望 4242", detail.TotalSize)
 	}
 }

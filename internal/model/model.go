@@ -193,7 +193,7 @@ type CategoryItem struct {
 }
 
 // CategoryItemView 是分类条目附带磁盘存在状态后的展示结构。
-// 目录条目只记录路径引用，不展开也不统计目录内部内容；Size 仅对直接加入的文件有效。
+// 目录条目只记录路径引用，不展开内部子目录与文件列表；Size 表示占用大小（目录优先取自检索缓存）。
 type CategoryItemView struct {
 	CategoryItem
 	Exists bool   `json:"exists"`

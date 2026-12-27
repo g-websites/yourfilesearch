@@ -142,8 +142,72 @@ func (e *Engine) RemoveCategoryItem(categoryID, itemID int64) error {
 	return nil
 }
 
+// cachedCategoryDirSize 优先从已监听检索目录的扫描缓存中读取目录占用大小。
+// 命中条件是该目录位于某个已添加检索根目录之下且缓存中存在对应目录节点。
+func (e *Engine) cachedCategoryDirSize(p string) (int64, bool) {
+	type candidate struct {
+		rootID int64
+	}
+	e.mu.RLock()
+	candidates := make([]candidate, 0, 1)
+	for _, st := range e.states {
+		if st == nil || st.removed {
+			continue
+		}
+		if isSameOrInside(p, st.root.Path) {
+			candidates = append(candidates, candidate{rootID: st.root.ID})
+		}
+	}
+	e.mu.RUnlock()
+	for _, c := range candidates {
+		dir, err := e.st.GetDir(c.rootID, p)
+		if err == nil {
+			return dir.Size, true
+		}
+	}
+	return 0, false
+}
+
+// categoryDirDiskUsage 在未命中检索缓存时兜底统计目录下所有文件大小（不跟随符号链接）。
+func categoryDirDiskUsage(dir string) (int64, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, ent := range entries {
+		if ent.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		full := filepath.Join(dir, ent.Name())
+		if ent.IsDir() {
+			sub, serr := categoryDirDiskUsage(full)
+			if serr == nil {
+				total += sub
+			}
+			continue
+		}
+		info, ierr := ent.Info()
+		if ierr != nil || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if info.IsDir() {
+			sub, serr := categoryDirDiskUsage(full)
+			if serr == nil {
+				total += sub
+			}
+			continue
+		}
+		if info.Size() > 0 {
+			total += info.Size()
+		}
+	}
+	return total, nil
+}
+
 // GetCategoryDetail 返回分类中直接加入的目录/文件条目。
-// 分类只维护指定条目本身：不读取目录内部内容，也不递归展开子目录与文件。
+// 分类只维护指定条目本身：不展开目录内部的子目录与文件列表；
+// 目录条目会展示占用大小，优先读取已监听检索目录的缓存统计。
 func (e *Engine) GetCategoryDetail(categoryID int64) (model.CategoryDetail, error) {
 	cat, err := e.st.GetCategory(categoryID)
 	if err != nil {
@@ -183,8 +247,17 @@ func (e *Engine) GetCategoryDetail(categoryID int64) (model.CategoryDetail, erro
 				detail.Items = append(detail.Items, view)
 				continue
 			}
-			// 目录条目只确认目录本身存在，不统计其内部的文件和子目录。
+			// 目录条目只展示占用大小，不展开内部子目录与文件列表。
 			detail.TotalDirs++
+			if size, ok := e.cachedCategoryDirSize(it.Path); ok {
+				view.Size = size
+				detail.TotalSize += size
+			} else if size, uerr := categoryDirDiskUsage(it.Path); uerr != nil {
+				view.Error = "无法统计目录大小：" + uerr.Error()
+			} else {
+				view.Size = size
+				detail.TotalSize += size
+			}
 		} else {
 			if info.IsDir() {
 				view.Error = "路径已变为目录"

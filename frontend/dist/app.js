@@ -1483,7 +1483,7 @@
     const showDate = it.exists && !it.error;
     const metaRight = showDate ? fmtDate(it.mtime) : '';
     const nameHtml = q ? highlightName(name, q) : esc(name);
-    const sizeHtml = (!isDir && showDate) ? sizeSmallHTML(it.size) : '<span class="cat-entry-size-dim">—</span>';
+    const sizeHtml = showDate ? sizeSmallHTML(it.size) : '<span class="cat-entry-size-dim">—</span>';
     return '<div class="cat-entry-row" data-action="cat-entry-open" data-kind="' + esc(it.itemType) + '" data-path="' + esc(it.path) + '" title="' + esc(it.path) + '">' +
       badge +
       '<div class="cat-entry-main">' +
