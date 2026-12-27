@@ -167,3 +167,82 @@ type TreeChanged struct {
 	Time   int64    `json:"time"`
 	Reason string   `json:"reason,omitempty"`
 }
+
+// Category 是用户创建的分类。
+type Category struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// CategoryView 是分类加上条目数量后的展示结构。
+type CategoryView struct {
+	Category
+	ItemCount int `json:"itemCount"`
+}
+
+// CategoryItem 是分类中保存的一个文件或目录引用。
+type CategoryItem struct {
+	ID         int64  `json:"id"`
+	CategoryID int64  `json:"categoryId"`
+	Path       string `json:"path"`
+	Name       string `json:"name"`
+	ItemType   string `json:"itemType"` // dir | file
+	AddedAt    int64  `json:"addedAt"`
+}
+
+// CategoryItemView 是分类条目附带磁盘最新统计后的展示结构。
+type CategoryItemView struct {
+	CategoryItem
+	Exists    bool   `json:"exists"`
+	Size      int64  `json:"size"`
+	FileCount int64  `json:"fileCount"`
+	DirCount  int64  `json:"dirCount"`
+	Mtime     int64  `json:"mtime"`
+	Error     string `json:"error,omitempty"`
+}
+
+// CategoryEntry 是分类条目下的目录/文件信息（目录条目递归展开）。
+type CategoryEntry struct {
+	ItemID     int64  `json:"itemId"`
+	Path       string `json:"path"`
+	ParentPath string `json:"parentPath"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"` // dir | file
+	Ext        string `json:"ext"`
+	Size       int64  `json:"size"`
+	Mtime      int64  `json:"mtime"`
+	Depth      int    `json:"depth"`
+	FileCount  int64  `json:"fileCount,omitempty"`
+	DirCount   int64  `json:"dirCount,omitempty"`
+}
+
+// CategoryDetail 是某个分类的完整详情：加入的条目、递归内容与汇总统计。
+type CategoryDetail struct {
+	Category     CategoryView       `json:"category"`
+	Items        []CategoryItemView `json:"items"`
+	Entries      []CategoryEntry    `json:"entries"`
+	TotalDirs    int64              `json:"totalDirs"`
+	TotalFiles   int64              `json:"totalFiles"`
+	TotalSize    int64              `json:"totalSize"`
+	EntriesTotal int                `json:"entriesTotal"`
+	Truncated    bool               `json:"truncated"`
+}
+
+// CategoryCleanupFailure 是全部清理时某个目标失败的原因。
+type CategoryCleanupFailure struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// CategoryCleanupResult 是分类「全部清理」的执行结果。
+type CategoryCleanupResult struct {
+	CategoryID   int64                    `json:"categoryId"`
+	RemovedFiles int64                    `json:"removedFiles"`
+	RemovedDirs  int64                    `json:"removedDirs"`
+	RemovedBytes int64                    `json:"removedBytes"`
+	KeptDirs     int64                    `json:"keptDirs"`
+	Skipped      []string                 `json:"skipped"`
+	Failures     []CategoryCleanupFailure `json:"failures"`
+}

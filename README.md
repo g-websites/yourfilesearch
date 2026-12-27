@@ -13,7 +13,8 @@
 - **本地缓存检索**：基于 SQLite 的目录/文件全量缓存，支持按名称模糊检索、按范围（当前根目录 / 当前目录及子目录 / 全部目录）、按类型（目录 / 文件）、按大小/名称/修改时间排序，毫秒级返回；检索结果面板高度随软件窗口自适应并撑满剩余空间，结果较多时在面板内部滚动，页面本身不出现全局滚动条。
 - **实时目录监听**：使用 `fsnotify` 递归监听已添加目录。新增、修改、删除文件或文件夹时自动捕获，防抖合并后按目录对账，并把大小与数量的增量沿祖先链逐层同步到根目录。
 - **变更动态**：顶部「变更动态」抽屉实时展示新增/修改/删除记录与大小增减；同一目录短时间大量变更会自动汇总为批量条目。动态记录持久化到 SQLite `activities` 表，仅保留最新 500 条，重启软件后仍可查看历史动态。
-- **本地优先**：所有索引、动态与配置均在本地，无任何网络请求。SQLite 使用纯 Go 驱动 `modernc.org/sqlite`，无需 CGO。
+- **分类管理**：顶部「分类管理」可新建、重命名、删除分类，并把指定文件或目录加入分类（同一分类内自动拒绝重复与任意祖先/后代嵌套）。分类内容实时读取磁盘：递归展开目录条目的全部子目录与文件，支持按名称/路径检索，也可点击已加入的条目筛选该条目范围；左侧分类列表与右侧详情面板高度随窗口自适应，各自内部滚动，无全局滚动条。每个分类提供「全部清理」：确认后永久删除分类内目录条目的全部文件与子目录（保留目录本身），直接加入分类的文件会被删除并移出分类；磁盘根目录及与程序数据目录重叠的路径受保护不允许清理。需要重新扫描的已监听根目录会在清理后自动触发重扫以校准缓存。
+- **本地优先**：所有索引、分类、动态与配置均在本地，无任何网络请求。SQLite 使用纯 Go 驱动 `modernc.org/sqlite`，无需 CGO。
 - **资源管理器集成**：支持在资源管理器中打开目录或定位文件、用默认程序打开文件、复制当前路径。
 
 ## 技术栈
@@ -56,11 +57,12 @@ yourfilesearch/
 - **扫描**：首次添加后后台串行扫描（深度优先），扫描完成一次性写入快照并开始监听；启动时会对已有的根目录自动后台重扫以校准缓存。
 - **监听与增量更新**：每个目录被扫描进入时先挂监听再读取内容，避免漏事件；事件进入脏目录队列，稳定约 280ms（最长等待约 1.2s）后对脏目录做差异对账，新增目录递归补扫并补挂监听，删除目录整棵清理，增量沿祖先链逐层更新到根。
 - **变更动态存储**：监听产生的变更记录写入 SQLite `activities` 表，每次写入后在同一事务内裁剪，只保留最新的 500 条；读取时按写入顺序倒序返回，重启后历史记录不丢失。
+- **分类存储与清理**：分类保存在 SQLite `categories` / `category_items` 表，分类条目仅保存路径引用，内容与大小在查看时实时读取磁盘；单个分类最多展开 5000 项内容（超过时提示截断，可检索缩小范围）。`ClearCategory` 清理前会校验保护路径（磁盘根目录、程序数据目录及其重叠路径），删除失败项会记录在结果 `failures` 中继续处理其它条目，目录条目本身保留并计入 `KeptDirs`。
 - **根目录不可用**：若根目录被移走或离线，保留已有缓存并标记为「不可用」；恢复后重新扫描即可。
 
 ## 后端绑定接口（`window.go.main.App`）
 
-`GetAppInfo()`、`ChooseDirectory()`、`ListRoots()`、`AddRoot(path)`、`RemoveRoot(id)`、`RescanRoot(id)`、`GetDirectory(rootId, path)`、`Search(req)`、`GetActivities(limit)`、`OpenInExplorer(path, selectItem)`、`OpenPath(path)`、`OpenDataDir()`。
+`GetAppInfo()`、`ChooseDirectory()`、`ListRoots()`、`AddRoot(path)`、`RemoveRoot(id)`、`RescanRoot(id)`、`GetDirectory(rootId, path)`、`Search(req)`、`GetActivities(limit)`、`OpenInExplorer(path, selectItem)`、`OpenPath(path)`、`OpenDataDir()`、`ListCategories()`、`CreateCategory(name)`、`RenameCategory(id, name)`、`DeleteCategory(id)`、`ChooseCategoryDirectory()`、`ChooseCategoryFile()`、`AddCategoryItem(categoryId, path)`、`RemoveCategoryItem(categoryId, itemId)`、`GetCategoryDetail(categoryId)`、`ClearCategory(categoryId)`。
 
 后端向前端推送的事件：`scan:state`、`roots:changed`、`tree:changed`、`activity:new`。
 
@@ -101,4 +103,4 @@ go test ./... -count=1
 
 ## 版本记录
 
-- **0.0.1**：首个版本。完成目录添加/移除、逐层扫描与 SQLite 缓存、目录下钻浏览、缓存检索、fsnotify 递归监听与增量统计、实时变更动态、前端桌面界面与 0.0.1 构建脚本。
+- **0.0.1**：首个版本。完成目录添加/移除、逐层扫描与 SQLite 缓存、目录下钻浏览、缓存检索、fsnotify 递归监听与增量统计、实时变更动态、分类管理与全部清理、前端桌面界面与 0.0.1 构建脚本。

@@ -29,6 +29,7 @@
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     radar: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12 18.2 7.6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
+    tag: '<path d="M20.5 13.5 13.5 20.5a2 2 0 0 1-2.8 0L3 12.8V3h9.8l7.7 7.7a2 2 0 0 1 0 2.8z"/><circle cx="7.8" cy="7.8" r="1.2" fill="currentColor" stroke="none"/>',
     sliders: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h7M15 18h5"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/>'
   };
 
@@ -193,7 +194,7 @@
     listing: null,
     loadingDir: false,
     sortingFiles: 'size',
-    view: 'empty', // empty | dir | search
+    view: 'empty', // empty | dir | search | category
     search: {
       input: '',
       query: '',
@@ -221,6 +222,16 @@
       error: ''
     },
     fileSeq: 0,
+    category: {
+      list: [],
+      selectedId: null,
+      detail: null,
+      loadingList: false,
+      loadingDetail: false,
+      detailSeq: 0,
+      query: '',
+      itemFilter: 0
+    },
     activities: [],
     unread: 0,
     drawerOpen: false,
@@ -239,6 +250,7 @@
   let changeToastEl = null;
   let changeToastTimer = null;
   let changeToastAccum = { count: 0, delta: 0 };
+  let categoryRefreshTimer = null;
 
   // ---------------- Wails 调用 ----------------
 
@@ -413,7 +425,7 @@
       return;
     }
     list.innerHTML = state.roots.map(function (r) {
-      const active = r.id === state.currentRootId ? ' active' : '';
+      const active = r.id === state.currentRootId && state.view !== 'category' ? ' active' : '';
       const progress = r.scanning ? '<div class="root-progress"><i></i></div>' : '';
       const spinning = r.scanning ? ' spin' : '';
       return '<div class="root-item' + active + '" data-root-id="' + r.id + '" title="' + esc(r.path) + '">' +
@@ -1252,10 +1264,17 @@
     opts = opts || {};
     const c = $('content');
     if (!c) return;
-    c.classList.remove('content-search');
+    c.classList.remove('content-search', 'content-category');
+    const navBtn = $('btnCategories');
+    if (navBtn) navBtn.classList.toggle('active', state.view === 'category');
     if (state.view === 'search') {
       c.classList.remove('content-dir');
       renderSearchView({ resetScroll: true });
+      return;
+    }
+    if (state.view === 'category') {
+      c.classList.remove('content-dir');
+      renderCategoryView();
       return;
     }
     if (state.view === 'dir') {
@@ -1312,7 +1331,7 @@
     opts = opts || {};
     const c = $('content');
     if (!c) return;
-    c.classList.remove('content-dir');
+    c.classList.remove('content-dir', 'content-category');
     c.classList.add('content-search');
     const prevScroll = c.scrollTop;
     const prevResultList = c.querySelector('.search-view .list-scroll');
@@ -1402,6 +1421,544 @@
       '<div class="result-meta"><span class="result-kind">' + esc(kindLabel) + '</span><span class="result-mtime">' + esc(fmtDate(it.mtime)) + '</span></div>' +
       '<button class="row-locate" data-action="locate-result" title="在资源管理器中定位">' + icon('locate') + '</button>' +
     '</div>';
+  }
+
+  // ---------------- 渲染：分类管理 ----------------
+
+  function selectedCategory() {
+    const list = state.category.list || [];
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].id === state.category.selectedId) return list[i];
+    }
+    return null;
+  }
+
+  function categoryEntriesFiltered(detail) {
+    const entries = (detail && detail.entries) ? detail.entries : [];
+    const q = (state.category.query || '').trim().toLowerCase();
+    const itemFilter = state.category.itemFilter;
+    return entries.filter(function (en) {
+      if (itemFilter && en.itemId !== itemFilter) return false;
+      if (!q) return true;
+      return String(en.name || '').toLowerCase().indexOf(q) >= 0 || String(en.path || '').toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
+  function renderCategoryListHTML() {
+    const list = state.category.list || [];
+    if (state.category.loadingList && !list.length) {
+      return '<div class="cat-list-loading"><span class="spinner"></span>正在加载分类…</div>';
+    }
+    if (!list.length) {
+      return '<div class="empty-panel"><span class="cat-empty-ico">' + icon('tag') + '</span><div>还没有分类<br><span class="cat-empty-sub">点击上方「新建」创建第一个分类</span></div></div>';
+    }
+    return list.map(function (c) {
+      const active = c.id === state.category.selectedId ? ' active' : '';
+      return '<div class="cat-row' + active + '" data-cat-id="' + c.id + '" title="' + esc(c.name) + '">' +
+        '<span class="cat-row-ico">' + icon('tag') + '</span>' +
+        '<div class="cat-row-main"><div class="cat-row-name">' + esc(c.name) + '</div>' +
+        '<div class="cat-row-sub">' + fmtCount(c.itemCount || 0) + ' 个条目</div></div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderCategoryItemRow(it) {
+    const isDir = it.itemType === 'dir';
+    const active = state.category.itemFilter === it.id;
+    const metaParts = [];
+    if (!it.exists) metaParts.push('路径不存在');
+    else if (it.error) metaParts.push(it.error);
+    else if (isDir) {
+      metaParts.push(fmtCount(it.fileCount) + ' 个文件');
+      metaParts.push(fmtCount(it.dirCount) + ' 个子目录');
+      metaParts.push(fmtSize(it.size));
+    } else {
+      metaParts.push(fmtSize(it.size));
+      metaParts.push(fmtDate(it.mtime));
+    }
+    return '<div class="cat-item-row' + (active ? ' active' : '') + '" data-action="cat-item-filter" data-item-id="' + it.id + '" title="' + esc(it.path) + '">' +
+      '<span class="cat-item-ico ' + (isDir ? 'dir' : 'file') + '">' + icon(isDir ? 'folder' : 'file') + '</span>' +
+      '<div class="cat-item-main">' +
+        '<div class="cat-item-name">' + esc(it.name) + '<span class="cat-item-kind">' + (isDir ? '目录' : '文件') + '</span></div>' +
+        '<div class="cat-item-path">' + esc(it.path) + '</div>' +
+        '<div class="cat-item-meta">' + esc(metaParts.join(' · ')) + '</div>' +
+      '</div>' +
+      '<div class="cat-item-actions">' +
+        (it.exists ? '<button class="cat-icon-btn" data-action="cat-locate-item" data-path="' + esc(it.path) + '" title="在资源管理器中定位">' + icon('locate') + '</button>' : '') +
+        '<button class="cat-icon-btn danger" data-action="cat-remove-item" data-item-id="' + it.id + '" title="移出分类（不删除磁盘文件）">' + icon('trash') + '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderCategoryEntryRow(e, q) {
+    const isDir = e.kind === 'dir';
+    const cat = isDir ? 'dir' : fileCategory(e.ext);
+    const badge = isDir
+      ? '<div class="file-badge cat-dir">' + icon('folder') + '</div>'
+      : '<div class="file-badge cat-' + cat + '">' + esc((e.ext || 'file').slice(0, 4).toUpperCase()) + '</div>';
+    const kindMeta = isDir
+      ? '文件夹 · ' + fmtCount(e.fileCount || 0) + ' 文件 · ' + fmtCount(e.dirCount || 0) + ' 子目录'
+      : '文件';
+    const depth = Math.max(0, Math.min(Number(e.depth) || 0, 12));
+    const nameHtml = q ? highlightName(e.name, q) : esc(e.name);
+    return '<div class="cat-entry-row" data-action="cat-entry-open" data-kind="' + esc(e.kind) + '" data-path="' + esc(e.path) + '" title="' + esc(e.path) + '">' +
+      '<span class="cat-entry-indent" style="width:' + (depth * 16) + 'px"></span>' +
+      badge +
+      '<div class="cat-entry-main">' +
+        '<div class="cat-entry-name">' + nameHtml + '</div>' +
+        '<div class="cat-entry-path">' + esc(e.parentPath || '') + '</div>' +
+      '</div>' +
+      '<div class="cat-entry-size">' + sizeSmallHTML(e.size) + '</div>' +
+      '<div class="cat-entry-meta"><span>' + esc(kindMeta) + '</span><span>' + esc(fmtDate(e.mtime)) + '</span></div>' +
+      '<button class="row-locate" data-action="cat-locate-entry" data-path="' + esc(e.path) + '" title="在资源管理器中定位">' + icon('locate') + '</button>' +
+    '</div>';
+  }
+
+  function renderCategoryEntriesHTML() {
+    const detail = state.category.detail;
+    if (!detail) return '';
+    const list = categoryEntriesFiltered(detail);
+    let html = '';
+    if (detail.truncated) {
+      html += '<div class="cat-trunc-note">该分类内容较多，仅展开前 ' + fmtCount(MaxCategoryEntriesForUI()) + ' 项目录/文件信息；可在上方搜索缩小范围或按目录条目筛选。</div>';
+    }
+    if (!list.length) {
+      const hasFilter = !!(state.category.query.trim() || state.category.itemFilter);
+      const text = hasFilter ? '当前筛选条件下没有匹配的目录或文件' : (detail.items.length ? '分类内目录为空，或仅包含空条目' : '还没有加入文件或目录');
+      html += '<div class="empty-panel"><span class="cat-empty-ico">' + icon('search') + '</span><div>' + esc(text) + '</div></div>';
+      return html;
+    }
+    html += list.map(function (e) { return renderCategoryEntryRow(e, (state.category.query || '').trim()); }).join('');
+    return html;
+  }
+
+  function MaxCategoryEntriesForUI() { return 5000; }
+
+  function catEntriesCountText() {
+    const detail = state.category.detail;
+    if (!detail) return '';
+    const total = (detail.entries || []).length;
+    const shown = categoryEntriesFiltered(detail).length;
+    if (shown === total) return '共 ' + fmtCount(total) + ' 项内容';
+    return '显示 ' + fmtCount(shown) + ' / ' + fmtCount(total) + ' 项';
+  }
+
+  function renderCategoryDetailInnerHTML() {
+    if (state.category.loadingDetail) {
+      return '<div class="empty-panel"><span class="spinner"></span><div>正在加载分类内容…</div></div>';
+    }
+    const cat = selectedCategory();
+    const detail = state.category.detail;
+    if (!cat || !detail || detail.category.id !== cat.id) {
+      if (!(state.category.list || []).length) {
+        return '<div class="empty-panel"><span class="cat-empty-ico">' + icon('tag') + '</span><div>还没有分类<br><span class="cat-empty-sub">在左侧新建分类后，可添加文件或目录</span></div></div>';
+      }
+      return '<div class="empty-panel"><span class="cat-empty-ico">' + icon('tag') + '</span><div>请选择左侧的一个分类</div></div>';
+    }
+    const items = detail.items || [];
+    const hasItems = items.length > 0;
+    const filterItem = state.category.itemFilter ? items.filter(function (it) { return it.id === state.category.itemFilter; })[0] : null;
+    const chip = filterItem
+      ? '<button class="scope-chip" data-action="cat-clear-item-filter" title="清除条目筛选"><span class="scope-ico">' + icon(filterItem.itemType === 'dir' ? 'folderOpen' : 'file') + '</span><span class="scope-label">仅看 ' + esc(filterItem.name) + '</span><span class="scope-x" aria-hidden="true">×</span></button>'
+      : '';
+    return '<div class="panel-head cat-detail-head">' +
+        '<div class="cat-detail-title">' +
+          '<h2 class="panel-title">' + icon('tag') + '<span class="cat-title-text">' + esc(cat.name) + '</span></h2>' +
+          '<div class="cat-detail-sub">' + fmtCount(items.length) + ' 个加入条目 · 分类内目录与文件信息实时读取</div>' +
+        '</div>' +
+        '<div class="cat-head-actions">' +
+          '<button class="cat-act-btn primary" data-action="cat-add-dir">' + icon('folder') + '<span>添加目录</span></button>' +
+          '<button class="cat-act-btn" data-action="cat-add-file">' + icon('file') + '<span>添加文件</span></button>' +
+          '<button class="cat-act-btn" data-action="cat-rename">' + icon('sliders') + '<span>重命名</span></button>' +
+          '<button class="cat-act-btn" data-action="cat-delete">' + icon('trash') + '<span>删除分类</span></button>' +
+          '<button class="cat-act-btn danger" data-action="cat-clear"' + (hasItems ? '' : ' disabled') + '>' + icon('alert') + '<span>全部清理</span></button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="cat-summary-row">' +
+        '<div class="cat-stat"><span>加入条目</span><strong>' + fmtCount(items.length) + '</strong></div>' +
+        '<div class="cat-stat"><span>子目录</span><strong>' + fmtCount(detail.totalDirs) + '</strong></div>' +
+        '<div class="cat-stat"><span>文件</span><strong>' + fmtCount(detail.totalFiles) + '</strong></div>' +
+        '<div class="cat-stat"><span>总大小</span><strong>' + esc(fmtSize(detail.totalSize)) + '</strong></div>' +
+        (detail.truncated ? '<div class="cat-stat warn"><span>内容过多</span><strong>已截断</strong></div>' : '') +
+      '</div>' +
+      '<div class="cat-items-block">' +
+        '<div class="cat-block-head"><span>已加入的目录与文件</span><span class="cat-block-hint">点击条目可筛选下方内容</span></div>' +
+        (hasItems
+          ? '<div class="cat-items-scroll">' + items.map(renderCategoryItemRow).join('') + '</div>'
+          : '<div class="cat-items-empty">还没有加入文件或目录，点击上方「添加目录」或「添加文件」</div>') +
+      '</div>' +
+      '<div class="cat-content-bar">' +
+        '<div class="cat-search-wrap">' + icon('search') + '<input id="catSearchInput" type="text" autocomplete="off" spellcheck="false" placeholder="在分类中检索目录、文件名或路径…" value="' + esc(state.category.query || '') + '" aria-label="分类内检索">' +
+          (state.category.query ? '<button class="cat-search-clear" data-action="cat-clear-query" title="清除检索" aria-label="清除检索">×</button>' : '') +
+        '</div>' +
+        '<span class="cat-result-count" id="catResultCount">' + esc(catEntriesCountText()) + '</span>' +
+        chip +
+      '</div>' +
+      '<div class="cat-entry-scroll" id="catEntries">' + renderCategoryEntriesHTML() + '</div>';
+  }
+
+  function renderCategoryView() {
+    const c = $('content');
+    if (!c) return;
+    c.classList.add('content-category');
+    c.classList.remove('content-dir', 'content-search');
+    const list = state.category.list || [];
+    c.innerHTML = '<div class="category-view"><div class="category-columns">' +
+      '<div class="panel cat-list-panel">' +
+        '<div class="panel-head">' +
+          '<h2 class="panel-title">' + icon('tag') + '分类</h2>' +
+          '<span class="panel-count">' + fmtCount(list.length) + '</span>' +
+          '<button class="cat-new-btn" data-action="cat-new" title="新建分类">' + icon('plus') + '<span>新建</span></button>' +
+        '</div>' +
+        '<div class="cat-list-scroll" id="catList">' + renderCategoryListHTML() + '</div>' +
+      '</div>' +
+      '<div class="panel cat-detail-panel" id="catDetail">' + renderCategoryDetailInnerHTML() + '</div>' +
+    '</div></div>';
+  }
+
+  async function refreshCategoryList() {
+    const list = await api('ListCategories');
+    state.category.list = Array.isArray(list) ? list : [];
+    return state.category.list;
+  }
+
+  async function loadCategoryDetail(id, opts) {
+    opts = opts || {};
+    const seq = ++state.category.detailSeq;
+    if (!opts.silent) {
+      state.category.loadingDetail = true;
+      state.category.detail = null;
+      if (state.view === 'category') renderContent();
+    }
+    try {
+      const detail = await api('GetCategoryDetail', id);
+      if (seq !== state.category.detailSeq || state.category.selectedId !== id) return;
+      state.category.loadingDetail = false;
+      state.category.detail = detail || null;
+      if (detail && detail.category) {
+        for (let i = 0; i < state.category.list.length; i += 1) {
+          if (state.category.list[i].id === id) state.category.list[i].itemCount = detail.category.itemCount;
+        }
+      }
+      if (state.view === 'category') {
+        if (opts.silent) {
+          const el = $('catDetail');
+          if (el) el.innerHTML = renderCategoryDetailInnerHTML();
+        } else {
+          renderContent();
+        }
+      }
+    } catch (e) {
+      if (seq !== state.category.detailSeq || state.category.selectedId !== id) return;
+      state.category.loadingDetail = false;
+      if (state.view === 'category') renderContent();
+      if (!opts.silent) toast(normalizeErr(e), 'error', 3800);
+    }
+  }
+
+  async function selectCategory(id) {
+    if (id == null) return;
+    if (id === state.category.selectedId && state.category.detail) return;
+    state.category.selectedId = id;
+    state.category.query = '';
+    state.category.itemFilter = 0;
+    state.category.detail = null;
+    await loadCategoryDetail(id, {});
+  }
+
+  async function openCategoryView() {
+    if (state.view === 'category') {
+      closeCategoryView();
+      return;
+    }
+    clearSearchInput(true);
+    state.view = 'category';
+    state.category.query = '';
+    state.category.itemFilter = 0;
+    state.category.loadingList = true;
+    renderRoots();
+    renderContent();
+    try {
+      await refreshCategoryList();
+    } catch (e) {
+      toast(normalizeErr(e), 'error', 3600);
+    }
+    state.category.loadingList = false;
+    if (!state.category.list.length) {
+      state.category.selectedId = null;
+      state.category.detail = null;
+      state.category.loadingDetail = false;
+      renderContent();
+      return;
+    }
+    if (!selectedCategory()) {
+      state.category.selectedId = state.category.list[0].id;
+      state.category.detail = null;
+    }
+    if (state.category.detail && state.category.detail.category.id === state.category.selectedId) {
+      renderContent();
+    } else {
+      await loadCategoryDetail(state.category.selectedId, {});
+    }
+  }
+
+  function closeCategoryView() {
+    if (state.currentRootId != null) {
+      state.view = 'dir';
+      renderRoots();
+      if (!state.listing) {
+        loadDirectory(state.currentRootId, state.currentPath, { silent: false });
+      } else {
+        renderContent();
+      }
+      return;
+    }
+    state.view = state.roots.length ? 'dir' : 'empty';
+    renderRoots();
+    renderContent();
+    if (state.view === 'dir' && state.roots.length) {
+      selectRoot(state.roots[0].id, { clearSearch: true });
+    }
+  }
+
+  async function reloadSelectedCategory() {
+    const prev = state.category.selectedId;
+    try {
+      await refreshCategoryList();
+    } catch (e) {
+      toast(normalizeErr(e), 'error', 3600);
+      return;
+    }
+    const still = state.category.list.some(function (c) { return c.id === prev; });
+    if (!still) {
+      state.category.selectedId = state.category.list.length ? state.category.list[0].id : null;
+      state.category.detail = null;
+      state.category.query = '';
+      state.category.itemFilter = 0;
+      state.category.loadingDetail = false;
+      renderContent();
+      if (state.category.selectedId != null) await loadCategoryDetail(state.category.selectedId, {});
+      return;
+    }
+    renderContent();
+    if (prev != null) await loadCategoryDetail(prev, { silent: true });
+  }
+
+  function updateCategoryEntriesDOM() {
+    const el = $('catEntries');
+    if (!el || state.view !== 'category') return;
+    el.innerHTML = renderCategoryEntriesHTML();
+    const countEl = $('catResultCount');
+    if (countEl) countEl.textContent = catEntriesCountText();
+    const wrap = el.parentNode ? el.parentNode.querySelector('.cat-search-wrap') : null;
+    if (wrap) {
+      const input = wrap.querySelector('#catSearchInput');
+      const clear = wrap.querySelector('.cat-search-clear');
+      if (input && (state.category.query || '')) {
+        if (!clear) {
+          const b = document.createElement('button');
+          b.className = 'cat-search-clear';
+          b.dataset.action = 'cat-clear-query';
+          b.title = '清除检索';
+          b.setAttribute('aria-label', '清除检索');
+          b.textContent = '×';
+          wrap.appendChild(b);
+        }
+      } else if (clear) {
+        clear.remove();
+      }
+    }
+  }
+
+  function toggleCategoryItemFilter(itemId) {
+    state.category.itemFilter = state.category.itemFilter === itemId ? 0 : itemId;
+    renderContent();
+  }
+
+  function scheduleCategoryRefresh() {
+    clearTimeout(categoryRefreshTimer);
+    categoryRefreshTimer = setTimeout(function () {
+      categoryRefreshTimer = null;
+      if (state.view !== 'category' || state.category.selectedId == null) return;
+      if (document.activeElement && document.activeElement.id === 'catSearchInput') return;
+      loadCategoryDetail(state.category.selectedId, { silent: true });
+    }, 350);
+  }
+
+  async function addCategoryItemViaDialog(kind) {
+    const cat = selectedCategory();
+    if (!cat) return;
+    try {
+      const p = await api(kind === 'dir' ? 'ChooseCategoryDirectory' : 'ChooseCategoryFile');
+      if (!p) return;
+      await api('AddCategoryItem', cat.id, p);
+      toast((kind === 'dir' ? '已添加目录：' : '已添加文件：') + p, 'success', 3400);
+      await reloadSelectedCategory();
+    } catch (e) {
+      toast(normalizeErr(e), 'error', 4600);
+    }
+  }
+
+  async function removeCategoryItem(itemId) {
+    const cat = selectedCategory();
+    if (!cat) return;
+    const detail = state.category.detail;
+    const item = detail && detail.items ? detail.items.filter(function (it) { return it.id === itemId; })[0] : null;
+    if (!item) return;
+    try {
+      await api('RemoveCategoryItem', cat.id, itemId);
+      if (state.category.itemFilter === itemId) state.category.itemFilter = 0;
+      toast('已从分类移出「' + item.name + '」（磁盘文件未删除）', 'success', 3000);
+      await reloadSelectedCategory();
+    } catch (e) {
+      toast(normalizeErr(e), 'error', 4200);
+    }
+  }
+
+  function openCategoryNameModal(mode) {
+    const cat = mode === 'rename' ? selectedCategory() : null;
+    if (mode === 'rename' && !cat) return;
+    const modal = $('modal');
+    const title = mode === 'new' ? '新建分类' : '重命名分类';
+    modal.innerHTML = '<div class="modal-icon teal">' + icon('tag') + '</div>' +
+      '<h3 class="modal-title">' + title + '</h3>' +
+      '<p class="modal-text">' + (mode === 'new' ? '创建一个新的分类，随后可向其中添加指定文件或目录。' : '修改分类名称，不影响分类内的条目与磁盘文件。') + '</p>' +
+      '<input class="modal-input" id="catNameInput" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="输入分类名称（最多 40 个字符）" value="' + esc(cat ? cat.name : '') + '">' +
+      '<div class="modal-error" id="catNameError" hidden></div>' +
+      '<div class="modal-actions"><button class="btn-ghost" id="modalCancel">取消</button><button class="btn-primary" id="modalConfirm">' + (mode === 'new' ? '创建分类' : '保存名称') + '</button></div>';
+    const mask = $('modalMask');
+    mask.hidden = false;
+    mask.onclick = function (ev) { if (ev.target === mask) closeModal(); };
+    $('modalCancel').onclick = closeModal;
+    const input = $('catNameInput');
+    const errEl = $('catNameError');
+    const btn = $('modalConfirm');
+    let busy = false;
+    const submit = async function () {
+      if (busy) return;
+      const name = (input.value || '').trim();
+      if (!name) {
+        errEl.hidden = false;
+        errEl.textContent = '请输入分类名称';
+        input.focus();
+        return;
+      }
+      errEl.hidden = true;
+      busy = true;
+      btn.disabled = true;
+      btn.textContent = mode === 'new' ? '正在创建…' : '正在保存…';
+      try {
+        if (mode === 'new') {
+          const created = await api('CreateCategory', name);
+          await refreshCategoryList();
+          closeModal();
+          state.category.selectedId = created.id;
+          state.category.detail = null;
+          state.category.query = '';
+          state.category.itemFilter = 0;
+          toast('已创建分类「' + created.name + '」', 'success', 2400);
+          renderContent();
+          await loadCategoryDetail(created.id, { silent: true });
+        } else {
+          await api('RenameCategory', cat.id, name);
+          closeModal();
+          toast('已重命名为「' + name + '」', 'success', 2400);
+          await reloadSelectedCategory();
+        }
+      } catch (e) {
+        busy = false;
+        btn.disabled = false;
+        btn.textContent = mode === 'new' ? '创建分类' : '保存名称';
+        errEl.hidden = false;
+        errEl.textContent = normalizeErr(e);
+        input.focus();
+      }
+    };
+    btn.onclick = submit;
+    input.onkeydown = function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); submit(); }
+    };
+    setTimeout(function () { input.focus(); input.select(); }, 30);
+  }
+
+  function openDeleteCategoryModal() {
+    const cat = selectedCategory();
+    if (!cat) return;
+    const modal = $('modal');
+    modal.innerHTML = '<div class="modal-icon">' + icon('trash') + '</div>' +
+      '<h3 class="modal-title">删除分类「' + esc(cat.name) + '」？</h3>' +
+      '<p class="modal-text">只会删除该分类及其条目关联，<strong>不会删除磁盘上的任何文件或目录</strong>。</p>' +
+      '<div class="modal-actions"><button class="btn-ghost" id="modalCancel">取消</button><button class="btn-danger" id="modalConfirm">删除分类</button></div>';
+    const mask = $('modalMask');
+    mask.hidden = false;
+    mask.onclick = function (ev) { if (ev.target === mask) closeModal(); };
+    $('modalCancel').onclick = closeModal;
+    $('modalConfirm').onclick = async function () {
+      const btn = $('modalConfirm');
+      btn.disabled = true;
+      btn.textContent = '正在删除…';
+      try {
+        await api('DeleteCategory', cat.id);
+        closeModal();
+        toast('已删除分类「' + cat.name + '」', 'success', 2600);
+        await reloadSelectedCategory();
+      } catch (e) {
+        closeModal();
+        toast(normalizeErr(e), 'error', 4200);
+      }
+    };
+  }
+
+  function openClearCategoryModal() {
+    const cat = selectedCategory();
+    const detail = state.category.detail;
+    if (!cat || !detail) return;
+    const items = detail.items || [];
+    if (!items.length) {
+      toast('分类中还没有可清理的条目', 'error');
+      return;
+    }
+    const pathsHtml = items.slice(0, 30).map(function (it) {
+      return '<div class="clear-target-row"><span class="clear-target-kind">' + (it.itemType === 'dir' ? '目录' : '文件') + '</span><span class="clear-target-path">' + esc(it.path) + '</span></div>';
+    }).join('') + (items.length > 30 ? '<div class="clear-target-more">… 以及其余 ' + (items.length - 30) + ' 个条目</div>' : '');
+    const modal = $('modal');
+    modal.innerHTML = '<div class="modal-icon">' + icon('alert') + '</div>' +
+      '<h3 class="modal-title">全部清理「' + esc(cat.name) + '」？</h3>' +
+      '<p class="modal-text">将<strong>永久删除</strong>以下目录条目内的全部文件与子目录（<strong>保留目录本身</strong>）；直接加入分类的文件会被删除并移出分类。此操作不可恢复，不会移入回收站。</p>' +
+      '<div class="clear-target-list">' + pathsHtml + '</div>' +
+      '<label class="modal-check"><input type="checkbox" id="catClearAck"><span>我确认清理以上目录内的全部内容，且无法恢复</span></label>' +
+      '<div class="modal-actions"><button class="btn-ghost" id="modalCancel">取消</button><button class="btn-danger" id="modalConfirm" disabled>确认全部清理</button></div>';
+    const mask = $('modalMask');
+    mask.hidden = false;
+    mask.onclick = function (ev) { if (ev.target === mask) closeModal(); };
+    $('modalCancel').onclick = closeModal;
+    const ack = $('catClearAck');
+    const btn = $('modalConfirm');
+    ack.onchange = function () { btn.disabled = !ack.checked; };
+    btn.onclick = async function () {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      ack.disabled = true;
+      btn.textContent = '正在清理…';
+      try {
+        const res = await api('ClearCategory', cat.id);
+        closeModal();
+        await reloadSelectedCategory();
+        refreshRootsDebounced(200);
+        const removed = (res.removedFiles || 0) + (res.removedDirs || 0);
+        const summary = '已清理 ' + fmtCount(res.removedFiles || 0) + ' 个文件、' + fmtCount(res.removedDirs || 0) + ' 个子目录，释放 ' + fmtSize(res.removedBytes || 0);
+        if (res.failures && res.failures.length) {
+          toast(summary + '；但有 ' + res.failures.length + ' 项失败：' + res.failures[0].path + '（' + res.failures[0].error + '）', 'error', 7000);
+        } else if (!removed) {
+          toast('目录内没有可清理的文件或子目录', 'success', 3000);
+        } else {
+          toast(summary, 'success', 4200);
+        }
+      } catch (e) {
+        closeModal();
+        toast(normalizeErr(e), 'error', 5200);
+      }
+    };
   }
 
   // ---------------- 渲染：动态抽屉 ----------------
@@ -1830,6 +2387,11 @@
       if (row && row.dataset.filePath) openPath(row.dataset.filePath);
       return;
     }
+    const catRow = e.target.closest('.cat-row');
+    if (catRow) {
+      selectCategory(Number(catRow.dataset.catId));
+      return;
+    }
     const crumb = e.target.closest('.crumb');
     if (crumb) {
       const p = crumb.dataset.crumb;
@@ -1873,6 +2435,46 @@
       if (state.currentPath) locateInExplorer(state.currentPath, false);
     } else if (action === 'copy-path') {
       if (state.currentPath) copyText(state.currentPath);
+    } else if (action === 'cat-new') {
+      openCategoryNameModal('new');
+    } else if (action === 'cat-add-dir') {
+      addCategoryItemViaDialog('dir');
+    } else if (action === 'cat-add-file') {
+      addCategoryItemViaDialog('file');
+    } else if (action === 'cat-rename') {
+      openCategoryNameModal('rename');
+    } else if (action === 'cat-delete') {
+      openDeleteCategoryModal();
+    } else if (action === 'cat-clear') {
+      openClearCategoryModal();
+    } else if (action === 'cat-item-filter') {
+      toggleCategoryItemFilter(Number(actionEl.dataset.itemId));
+    } else if (action === 'cat-clear-item-filter') {
+      state.category.itemFilter = 0;
+      renderContent();
+    } else if (action === 'cat-remove-item') {
+      e.stopPropagation();
+      removeCategoryItem(Number(actionEl.dataset.itemId));
+    } else if (action === 'cat-locate-item' || action === 'cat-locate-entry') {
+      e.stopPropagation();
+      if (actionEl.dataset.path) locateInExplorer(actionEl.dataset.path, true);
+    } else if (action === 'cat-entry-open') {
+      const p = actionEl.dataset.path;
+      if (!p) return;
+      if (actionEl.dataset.kind === 'dir') locateInExplorer(p, false);
+      else openPath(p);
+    } else if (action === 'cat-clear-query') {
+      state.category.query = '';
+      const inp = $('catSearchInput');
+      if (inp) { inp.value = ''; inp.focus(); }
+      updateCategoryEntriesDOM();
+    }
+  }
+
+  function onContentInput(e) {
+    if (e.target && e.target.id === 'catSearchInput') {
+      state.category.query = e.target.value || '';
+      updateCategoryEntriesDOM();
     }
   }
 
@@ -1959,6 +2561,7 @@
       refreshRootsDebounced(40);
       if (state.view === 'dir' && state.currentRootId === s.rootId) scheduleDirRefresh(true);
       if (state.view === 'search') scheduleSearchRefresh();
+      if (state.view === 'category') scheduleCategoryRefresh();
     }
   }
 
@@ -1971,6 +2574,7 @@
       if (related) scheduleDirRefresh(ev.reason === 'scan');
     }
     if (state.view === 'search') scheduleSearchRefresh();
+    if (state.view === 'category') scheduleCategoryRefresh();
     refreshRootsDebounced(140);
   }
 
@@ -2001,6 +2605,8 @@
   function bindStaticUI() {
     $('searchIco').innerHTML = icon('search');
     $('activityIco').innerHTML = icon('activity');
+    if ($('categoryIco')) $('categoryIco').innerHTML = icon('tag');
+    $('btnCategories').addEventListener('click', openCategoryView);
     $('btnAddRoot').addEventListener('click', onAddRoot);
     $('btnSideAdd').addEventListener('click', onAddRoot);
     $('rootList').addEventListener('click', onRootListClick);
@@ -2016,6 +2622,7 @@
       if (inp) inp.focus();
     });
     $('content').addEventListener('click', onContentClick);
+    $('content').addEventListener('input', onContentInput);
     $('content').addEventListener('change', onContentChange);
     $('drawerBody').addEventListener('click', onDrawerItemClick);
     document.addEventListener('keydown', onGlobalKeydown);

@@ -91,6 +91,24 @@ CREATE TABLE IF NOT EXISTS activities (
   size_delta INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_activities_root_time ON activities(time DESC);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS category_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  path TEXT NOT NULL COLLATE NOCASE,
+  name TEXT NOT NULL,
+  item_type TEXT NOT NULL,
+  added_at INTEGER NOT NULL,
+  UNIQUE(category_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_category_items_cat ON category_items(category_id, id);
 `
 
 // Open 打开或创建缓存数据库。

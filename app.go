@@ -200,6 +200,107 @@ func (a *App) GetActivities(limit int) ([]model.Activity, error) {
 	return eng.GetActivities(limit), nil
 }
 
+// ListCategories 返回全部分类。
+func (a *App) ListCategories() ([]model.CategoryView, error) {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return nil, err
+	}
+	return eng.ListCategories()
+}
+
+// CreateCategory 新建分类。
+func (a *App) CreateCategory(name string) (model.CategoryView, error) {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return model.CategoryView{}, err
+	}
+	return eng.CreateCategory(name)
+}
+
+// RenameCategory 重命名分类。
+func (a *App) RenameCategory(id int64, name string) error {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return err
+	}
+	return eng.RenameCategory(id, name)
+}
+
+// DeleteCategory 删除分类（不会删除磁盘文件）。
+func (a *App) DeleteCategory(id int64) error {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return err
+	}
+	return eng.DeleteCategory(id)
+}
+
+// ChooseCategoryDirectory 弹出系统文件夹选择框，用于向分类添加目录。
+func (a *App) ChooseCategoryDirectory() (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("应用尚未就绪")
+	}
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:                "选择要加入分类的文件夹",
+		CanCreateDirectories: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(dir), nil
+}
+
+// ChooseCategoryFile 弹出系统文件选择框，用于向分类添加文件。
+func (a *App) ChooseCategoryFile() (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("应用尚未就绪")
+	}
+	file, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择要加入分类的文件",
+	})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(file), nil
+}
+
+// AddCategoryItem 将指定文件或目录加入分类。
+func (a *App) AddCategoryItem(categoryID int64, path string) (model.CategoryItem, error) {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return model.CategoryItem{}, err
+	}
+	return eng.AddCategoryItem(categoryID, path)
+}
+
+// RemoveCategoryItem 将条目移出分类（不会删除磁盘文件）。
+func (a *App) RemoveCategoryItem(categoryID, itemID int64) error {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return err
+	}
+	return eng.RemoveCategoryItem(categoryID, itemID)
+}
+
+// GetCategoryDetail 返回分类条目及其递归目录/文件信息。
+func (a *App) GetCategoryDetail(categoryID int64) (model.CategoryDetail, error) {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return model.CategoryDetail{}, err
+	}
+	return eng.GetCategoryDetail(categoryID)
+}
+
+// ClearCategory 清理分类内全部目录条目的内容（保留目录本身）并删除直接添加的文件。
+func (a *App) ClearCategory(categoryID int64) (model.CategoryCleanupResult, error) {
+	eng, err := a.readyEngine()
+	if err != nil {
+		return model.CategoryCleanupResult{}, err
+	}
+	return eng.ClearCategory(categoryID)
+}
+
 // OpenInExplorer 在资源管理器中定位并选中目标。
 func (a *App) OpenInExplorer(path string, selectItem bool) error {
 	p, err := normUserPath(path)

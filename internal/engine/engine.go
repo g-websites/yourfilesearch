@@ -62,6 +62,8 @@ type Engine struct {
 
 	scanSem chan struct{}
 
+	cleanupMu sync.Mutex // 串行化分类「全部清理」的磁盘删除操作
+
 	fw *fsnotify.Watcher
 	wm *watchManager
 
