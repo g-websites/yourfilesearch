@@ -656,15 +656,6 @@
     const rescanLabel = root.scanning ? '扫描中' : '刷新';
     const rescanIcon = root.scanning ? '<span class="spinner"></span>' : icon('refresh');
     return '<div class="dir-view">' +
-      '<div class="dir-head">' +
-        '<div class="crumbs" aria-label="当前路径">' + renderCrumbs(l.breadcrumbs, root) + '</div>' +
-        '<div class="dir-actions">' +
-          upBtn +
-          '<button class="btn-soft" data-action="rescan" title="重新扫描当前根目录">' + rescanIcon + '<span>' + rescanLabel + '</span></button>' +
-          '<button class="btn-soft" data-action="open-folder" title="在资源管理器中打开当前目录">' + icon('folderOpen') + '<span>打开位置</span></button>' +
-          '<button class="btn-soft primary-soft" data-action="copy-path" title="复制当前目录完整路径">' + icon('copy') + '<span>复制路径</span></button>' +
-        '</div>' +
-      '</div>' +
       '<div class="summary-grid">' +
         '<div class="stat-card hero">' +
           '<div class="stat-label">' + icon('layers') + '当前目录总大小</div>' +
@@ -686,6 +677,15 @@
           '<div class="stat-label">' + icon('clock') + '最近更新</div>' +
           '<div class="stat-value"><span class="num date-num">' + esc(fmtDate(dir.updatedAt)) + '</span></div>' +
           '<div class="stat-foot">直接文件 ' + fmtCount(dir.directFiles) + ' 个 · ' + esc(fmtSize(dir.ownSize)) + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="dir-head">' +
+        '<div class="crumbs" aria-label="当前路径">' + renderCrumbs(l.breadcrumbs, root) + '</div>' +
+        '<div class="dir-actions">' +
+          upBtn +
+          '<button class="btn-soft" data-action="rescan" title="重新扫描当前根目录">' + rescanIcon + '<span>' + rescanLabel + '</span></button>' +
+          '<button class="btn-soft" data-action="open-folder" title="在资源管理器中打开当前目录">' + icon('folderOpen') + '<span>打开位置</span></button>' +
+          '<button class="btn-soft primary-soft" data-action="copy-path" title="复制当前目录完整路径">' + icon('copy') + '<span>复制路径</span></button>' +
         '</div>' +
       '</div>' +
       '<div class="panel">' +
