@@ -231,7 +231,7 @@
       loadingDetail: false,
       detailSeq: 0,
       query: '',
-      refreshing: false
+      refreshingId: null
     },
     activities: [],
     unread: 0,
@@ -1461,10 +1461,13 @@
     }
     return list.map(function (c) {
       const active = c.id === state.category.selectedId ? ' active' : '';
+      const isRefreshing = state.category.refreshingId === c.id;
+      const busy = state.category.refreshingId != null;
       return '<div class="cat-row' + active + '" data-cat-id="' + c.id + '" title="' + esc(c.name) + '">' +
         '<span class="cat-row-ico">' + icon('tag') + '</span>' +
         '<div class="cat-row-main"><div class="cat-row-name">' + esc(c.name) + '</div>' +
         '<div class="cat-row-sub">' + fmtCount(c.itemCount || 0) + ' 个条目</div></div>' +
+        '<button type="button" class="cat-row-refresh" data-action="cat-refresh" data-cat-id="' + c.id + '" title="刷新该分类的目录列表" aria-label="刷新分类「' + esc(c.name) + '」的目录列表"' + (busy ? ' disabled' : '') + '>' + icon('refresh', isRefreshing ? 'spin' : '') + '</button>' +
       '</div>';
     }).join('');
   }
@@ -1573,7 +1576,6 @@
         '<div class="panel-head">' +
           '<h2 class="panel-title">' + icon('tag') + '分类</h2>' +
           '<span class="panel-count">' + fmtCount(list.length) + '</span>' +
-          '<button class="cat-refresh-btn" data-action="cat-refresh" title="刷新当前选中分类的目录列表" aria-label="刷新当前选中分类的目录列表"' + ((state.category.refreshing || !selectedCategory()) ? ' disabled' : '') + '>' + icon('refresh', !!state.category.refreshing) + '</button>' +
           '<button class="cat-new-btn" data-action="cat-new" title="新建分类">' + icon('plus') + '<span>新建</span></button>' +
         '</div>' +
         '<div class="cat-list-scroll" id="catList">' + renderCategoryListHTML() + '</div>' +
@@ -1687,23 +1689,30 @@
     }
   }
 
-  async function refreshSelectedCategory() {
-    const cat = selectedCategory();
-    if (!cat || state.category.refreshing) return;
-    state.category.refreshing = true;
+  async function refreshCategoryById(id) {
+    if (id == null || state.category.refreshingId != null) return;
+    const cat = state.category.list.filter(function (c) { return c.id === id; })[0];
+    if (!cat) return;
+    state.category.refreshingId = id;
     let ok = false;
     try {
       await refreshCategoryList();
-      if (!state.category.list.some(function (c) { return c.id === cat.id; })) {
-        state.category.refreshing = false;
-        await reloadSelectedCategory();
+      if (!state.category.list.some(function (c) { return c.id === id; })) {
+        state.category.refreshingId = null;
+        if (state.category.selectedId === id) await reloadSelectedCategory();
+        else if (state.view === 'category') renderContent();
         return;
       }
-      ok = await loadCategoryDetail(cat.id, {});
+      if (state.category.selectedId !== id) {
+        state.category.selectedId = id;
+        state.category.query = '';
+        state.category.detail = null;
+      }
+      ok = await loadCategoryDetail(id, {});
     } catch (e) {
       toast(normalizeErr(e), 'error', 3600);
     } finally {
-      state.category.refreshing = false;
+      state.category.refreshingId = null;
       if (state.view === 'category') renderContent();
     }
     if (ok) toast('已刷新分类「' + cat.name + '」的目录列表', 'success', 2200);
@@ -2615,6 +2624,12 @@
       if (p) openCategoryPicker(p, kind, name);
       return;
     }
+    const catRefreshBtn = e.target.closest('[data-action="cat-refresh"]');
+    if (catRefreshBtn) {
+      e.stopPropagation();
+      refreshCategoryById(Number(catRefreshBtn.dataset.catId));
+      return;
+    }
     const catRow = e.target.closest('.cat-row');
     if (catRow) {
       selectCategory(Number(catRow.dataset.catId));
@@ -2663,8 +2678,6 @@
       if (state.currentPath) locateInExplorer(state.currentPath, false);
     } else if (action === 'copy-path') {
       if (state.currentPath) copyText(state.currentPath);
-    } else if (action === 'cat-refresh') {
-      refreshSelectedCategory();
     } else if (action === 'cat-new') {
       openCategoryNameModal('new');
     } else if (action === 'cat-add-dir') {

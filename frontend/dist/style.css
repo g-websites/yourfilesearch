@@ -2730,39 +2730,40 @@ kbd {
   flex: 0 0 auto;
 }
 
-.cat-refresh-btn {
-  margin-left: auto;
+.cat-row-refresh {
   flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: #ffffff;
-  color: var(--ink-2);
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
   display: grid;
   place-items: center;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
 
-.cat-refresh-btn:hover:not(:disabled) {
-  background: var(--panel-2);
-  border-color: #cfd9e4;
+.cat-row-refresh:hover:not(:disabled) {
+  background: #e6f4f2;
   color: var(--accent-ink);
 }
 
-.cat-refresh-btn:disabled {
-  opacity: 0.45;
+.cat-row.active .cat-row-refresh {
+  color: var(--accent-ink);
+}
+
+.cat-row-refresh:disabled {
   cursor: not-allowed;
 }
 
-.cat-refresh-btn .ico-svg {
-  width: 13px;
-  height: 13px;
+.cat-row-refresh:disabled:not(:has(.spin)) {
+  opacity: 0.45;
 }
 
-.cat-list-panel .cat-refresh-btn + .cat-new-btn {
-  margin-left: 0;
+.cat-row-refresh .ico-svg {
+  width: 14px;
+  height: 14px;
 }
 
 .cat-new-btn {
