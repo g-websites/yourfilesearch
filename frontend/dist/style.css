@@ -1645,6 +1645,22 @@ kbd {
   min-width: 0;
 }
 
+.tree-node.tree-root {
+  margin-bottom: 2px;
+}
+
+.tree-node.tree-root > .tree-row {
+  background: #f3faf9;
+}
+
+.tree-node.tree-root > .tree-row:hover {
+  background: #e9f7f4;
+}
+
+.tree-node.tree-root > .tree-row .tree-name {
+  font-weight: 700;
+}
+
 .tree-row {
   display: flex;
   align-items: center;
