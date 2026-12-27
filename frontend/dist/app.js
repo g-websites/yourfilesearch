@@ -1252,6 +1252,7 @@
     opts = opts || {};
     const c = $('content');
     if (!c) return;
+    c.classList.remove('content-search');
     if (state.view === 'search') {
       c.classList.remove('content-dir');
       renderSearchView({ resetScroll: true });
@@ -1312,7 +1313,10 @@
     const c = $('content');
     if (!c) return;
     c.classList.remove('content-dir');
+    c.classList.add('content-search');
     const prevScroll = c.scrollTop;
+    const prevResultList = c.querySelector('.search-view .list-scroll');
+    const prevResultScroll = prevResultList ? prevResultList.scrollTop : 0;
     const root = currentRoot();
     let scope = state.search.scope;
     if (!root) scope = 'all';
@@ -1338,17 +1342,18 @@
     '</div>';
 
     let body;
+    const panelCls = 'panel search-panel';
     if (loading && !res) {
-      body = '<div class="panel"><div class="search-empty"><span class="spinner" style="width:22px;height:22px;color:#0d9488"></span><div>正在检索本地缓存…</div></div></div>';
+      body = '<div class="' + panelCls + '"><div class="search-empty"><span class="spinner" style="width:22px;height:22px;color:#0d9488"></span><div>正在检索本地缓存…</div></div></div>';
     } else if (!res) {
-      body = '<div class="panel"><div class="search-empty">' + icon('search') + '<div>输入关键词开始检索</div></div></div>';
+      body = '<div class="' + panelCls + '"><div class="search-empty">' + icon('search') + '<div>输入关键词开始检索</div></div></div>';
     } else if (!res.items || !res.items.length) {
-      body = '<div class="panel"><div class="search-empty">' + icon('search') +
+      body = '<div class="' + panelCls + '"><div class="search-empty">' + icon('search') +
         '<div class="search-empty-title">没有找到匹配「' + esc(q) + '」的结果</div>' +
         '<div class="search-empty-sub">试试更短的关键词，或切换检索范围（当前根目录 / 全部目录）</div></div></div>';
     } else {
       const sortLabel = state.search.sort === 'name' ? '名称' : state.search.sort === 'mtime' ? '最近修改' : '大小';
-      body = '<div class="panel">' +
+      body = '<div class="' + panelCls + '">' +
         '<div class="panel-head"><h2 class="panel-title">' + icon('search') + '检索结果</h2>' +
           '<span class="panel-count">' + fmtCount(res.total) + '</span>' +
           '<span class="panel-hint">按' + sortLabel + '排序 · 耗时 ' + res.elapsedMs + ' ms</span>' +
@@ -1370,8 +1375,13 @@
       '</div>' +
       body +
     '</div>';
-    if (opts.preserveScroll) c.scrollTop = prevScroll;
-    else c.scrollTop = 0;
+    if (opts.preserveScroll) {
+      c.scrollTop = prevScroll;
+      const nextResultList = c.querySelector('.search-view .list-scroll');
+      if (nextResultList) nextResultList.scrollTop = prevResultScroll;
+    } else {
+      c.scrollTop = 0;
+    }
   }
 
   function renderResultRow(it, q) {
