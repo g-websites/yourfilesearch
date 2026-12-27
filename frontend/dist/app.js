@@ -230,7 +230,8 @@
       loadingList: false,
       loadingDetail: false,
       detailSeq: 0,
-      query: ''
+      query: '',
+      refreshing: false
     },
     activities: [],
     unread: 0,
@@ -1572,6 +1573,7 @@
         '<div class="panel-head">' +
           '<h2 class="panel-title">' + icon('tag') + '分类</h2>' +
           '<span class="panel-count">' + fmtCount(list.length) + '</span>' +
+          '<button class="cat-refresh-btn" data-action="cat-refresh" title="刷新当前选中分类的目录列表" aria-label="刷新当前选中分类的目录列表"' + ((state.category.refreshing || !selectedCategory()) ? ' disabled' : '') + '>' + icon('refresh', !!state.category.refreshing) + '</button>' +
           '<button class="cat-new-btn" data-action="cat-new" title="新建分类">' + icon('plus') + '<span>新建</span></button>' +
         '</div>' +
         '<div class="cat-list-scroll" id="catList">' + renderCategoryListHTML() + '</div>' +
@@ -1596,7 +1598,7 @@
     }
     try {
       const detail = await api('GetCategoryDetail', id);
-      if (seq !== state.category.detailSeq || state.category.selectedId !== id) return;
+      if (seq !== state.category.detailSeq || state.category.selectedId !== id) return false;
       state.category.loadingDetail = false;
       state.category.detail = detail || null;
       if (detail && detail.category) {
@@ -1612,11 +1614,13 @@
           renderContent();
         }
       }
+      return true;
     } catch (e) {
-      if (seq !== state.category.detailSeq || state.category.selectedId !== id) return;
+      if (seq !== state.category.detailSeq || state.category.selectedId !== id) return false;
       state.category.loadingDetail = false;
       if (state.view === 'category') renderContent();
       if (!opts.silent) toast(normalizeErr(e), 'error', 3800);
+      return false;
     }
   }
 
@@ -1681,6 +1685,28 @@
     if (state.view === 'dir' && state.roots.length) {
       selectRoot(state.roots[0].id, { clearSearch: true });
     }
+  }
+
+  async function refreshSelectedCategory() {
+    const cat = selectedCategory();
+    if (!cat || state.category.refreshing) return;
+    state.category.refreshing = true;
+    let ok = false;
+    try {
+      await refreshCategoryList();
+      if (!state.category.list.some(function (c) { return c.id === cat.id; })) {
+        state.category.refreshing = false;
+        await reloadSelectedCategory();
+        return;
+      }
+      ok = await loadCategoryDetail(cat.id, {});
+    } catch (e) {
+      toast(normalizeErr(e), 'error', 3600);
+    } finally {
+      state.category.refreshing = false;
+      if (state.view === 'category') renderContent();
+    }
+    if (ok) toast('已刷新分类「' + cat.name + '」的目录列表', 'success', 2200);
   }
 
   async function reloadSelectedCategory() {
@@ -2637,6 +2663,8 @@
       if (state.currentPath) locateInExplorer(state.currentPath, false);
     } else if (action === 'copy-path') {
       if (state.currentPath) copyText(state.currentPath);
+    } else if (action === 'cat-refresh') {
+      refreshSelectedCategory();
     } else if (action === 'cat-new') {
       openCategoryNameModal('new');
     } else if (action === 'cat-add-dir') {

@@ -2730,6 +2730,41 @@ kbd {
   flex: 0 0 auto;
 }
 
+.cat-refresh-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.cat-refresh-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: #cfd9e4;
+  color: var(--accent-ink);
+}
+
+.cat-refresh-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cat-refresh-btn .ico-svg {
+  width: 13px;
+  height: 13px;
+}
+
+.cat-list-panel .cat-refresh-btn + .cat-new-btn {
+  margin-left: 0;
+}
+
 .cat-new-btn {
   margin-left: auto;
   display: inline-flex;
