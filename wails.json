@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "文件检索工具",
+  "outputfilename": "文件检索工具",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "author": {
+    "name": "gaozw",
+    "email": "1215629344@qq.com"
+  },
+  "info": {
+    "companyName": "FileScope",
+    "productName": "文件检索工具",
+    "productVersion": "0.0.1",
+    "copyright": "Copyright © 2026",
+    "comments": "本地目录占用分析 · 逐层下钻检索 · 实时监听增量统计"
+  }
+}
