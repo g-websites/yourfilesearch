@@ -1538,23 +1538,11 @@
     }
     const items = detail.items || [];
     const hasItems = items.length > 0;
-    return '<div class="panel-head cat-detail-head">' +
-        '<div class="cat-detail-title">' +
-          '<h2 class="panel-title">' + icon('tag') + '<span class="cat-title-text">' + esc(cat.name) + '</span></h2>' +
-          '<div class="cat-detail-sub">' + fmtCount(items.length) + ' 个指定条目 · 不展开目录内部内容</div>' +
-        '</div>' +
-        '<div class="cat-head-actions">' +
-          '<button class="cat-act-btn primary" data-action="cat-add-dir">' + icon('folder') + '<span>添加目录</span></button>' +
-          '<button class="cat-act-btn" data-action="cat-add-file">' + icon('file') + '<span>添加文件</span></button>' +
-          '<button class="cat-act-btn" data-action="cat-rename">' + icon('sliders') + '<span>重命名</span></button>' +
-          '<button class="cat-act-btn" data-action="cat-delete">' + icon('trash') + '<span>删除分类</span></button>' +
-          '<button class="cat-act-btn danger" data-action="cat-clear"' + (hasItems ? '' : ' disabled') + '>' + icon('alert') + '<span>全部清理</span></button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="cat-summary-row">' +
+    return '<div class="cat-summary-row">' +
         '<div class="cat-stat"><span>加入条目</span><strong>' + fmtCount(items.length) + '</strong></div>' +
         '<div class="cat-stat"><span>目录</span><strong>' + fmtCount(detail.totalDirs) + '</strong></div>' +
         '<div class="cat-stat"><span>文件</span><strong>' + fmtCount(detail.totalFiles) + '</strong></div>' +
+        '<button class="cat-act-btn danger cat-summary-clear" data-action="cat-clear"' + (hasItems ? '' : ' disabled') + '>' + icon('alert') + '<span>全部清理</span></button>' +
       '</div>' +
       '<div class="cat-content-bar">' +
         '<div class="cat-search-wrap">' + icon('search') + '<input id="catSearchInput" type="text" autocomplete="off" spellcheck="false" placeholder="在已加入的目录与文件中检索名称或路径…" value="' + esc(state.category.query || '') + '" aria-label="分类内检索">' +

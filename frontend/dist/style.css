@@ -3039,6 +3039,12 @@ kbd {
   color: #b45309;
 }
 
+.cat-summary-clear {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 10px;
+}
+
 .cat-items-block {
   padding: 10px 16px 11px;
   border-bottom: 1px solid var(--line-2);
