@@ -1907,9 +1907,11 @@
       return '<div class="clear-target-row"><span class="clear-target-kind">' + (it.itemType === 'dir' ? '目录' : '文件') + '</span><span class="clear-target-path">' + esc(it.path) + '</span></div>';
     }).join('') + (items.length > 30 ? '<div class="clear-target-more">… 以及其余 ' + (items.length - 30) + ' 个条目</div>' : '');
     const modal = $('modal');
-    modal.innerHTML = '<div class="modal-icon">' + icon('alert') + '</div>' +
-      '<h3 class="modal-title">全部清理「' + esc(cat.name) + '」？</h3>' +
-      '<p class="modal-text">将<strong>永久删除</strong>以下目录条目内的全部文件与子目录（<strong>保留目录本身</strong>）；直接加入分类的文件会被删除并移出分类。此操作不可恢复，不会移入回收站。</p>' +
+    modal.innerHTML = '<div class="modal-head-row">' +
+        '<div class="modal-icon">' + icon('alert') + '</div>' +
+        '<h3 class="modal-title">全部清理以下目录下的所有文件及子目录？</h3>' +
+      '</div>' +
+      '<p class="modal-text">执行此操作后永久删除，不进回收站，无法恢复，谨慎操作！</p>' +
       '<div class="clear-target-list">' + pathsHtml + '</div>' +
       '<label class="modal-check"><input type="checkbox" id="catClearAck"><span>我确认清理以上目录内的全部内容，且无法恢复</span></label>' +
       '<div class="modal-actions"><button class="btn-ghost" id="modalCancel">取消</button><button class="btn-danger" id="modalConfirm" disabled>确认全部清理</button></div>';
