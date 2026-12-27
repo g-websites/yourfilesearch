@@ -209,6 +209,17 @@
       expanded: {},
       children: {}
     },
+    fileView: {
+      path: '',
+      name: '',
+      dir: null,
+      files: [],
+      total: 0,
+      truncated: false,
+      loading: false,
+      error: ''
+    },
+    fileSeq: 0,
     activities: [],
     unread: 0,
     drawerOpen: false,
@@ -625,6 +636,7 @@
   function renderTreeNode(d) {
     const tree = state.tree;
     const expanded = !!tree.expanded[d.path];
+    const selected = !!(state.fileView && state.fileView.path === d.path);
     const entry = tree.children[d.path];
     const hasChildren = (Number(d.dirCount) || 0) > 0;
     let toggle;
@@ -634,7 +646,7 @@
       toggle = '<span class="tree-toggle leaf" aria-hidden="true">' + icon('chevronRight') + '</span>';
     }
     let html = '<div class="tree-node">' +
-      '<div class="tree-row" data-dir-path="' + esc(d.path) + '" title="' + esc(d.path) + '">' +
+      '<div class="tree-row' + (selected ? ' selected' : '') + '" data-dir-path="' + esc(d.path) + '" title="' + esc(d.path) + '"' + (selected ? ' aria-current="true"' : '') + '>' +
         toggle +
         '<span class="tree-folder">' + icon(expanded ? 'folderOpen' : 'folder') + '</span>' +
         '<span class="tree-name">' + esc(d.name) + '</span>' +
@@ -788,10 +800,154 @@
     '</div>';
   }
 
+  function resetFileSelection() {
+    state.fileSeq += 1;
+    state.fileView = { path: '', name: '', dir: null, files: [], total: 0, truncated: false, loading: false, error: '' };
+  }
+
+  function clearTreeSelection() {
+    if (!state.fileView.path) return;
+    resetFileSelection();
+    updateTreeDOM();
+    updateFilePanelDOM(true);
+  }
+
+  function filePanelHTML(l) {
+    const dir = l.dir || {};
+    const fv = state.fileView || { path: '' };
+    const selected = !!fv.path;
+    const files = sortFilesList(selected ? (fv.files || []) : (l.files || []), state.sortingFiles);
+    const loading = selected && fv.loading && !(fv.files && fv.files.length);
+    const err = selected ? (fv.error || '') : '';
+    const truncated = selected ? !!fv.truncated : !!l.filesTruncated;
+    let count = Number(dir.directFiles) || 0;
+    if (selected) {
+      if (fv.dir && fv.dir.directFiles != null) count = Number(fv.dir.directFiles) || 0;
+      else count = Number(fv.total) || (fv.files ? fv.files.length : 0);
+    }
+    const countText = loading ? '…' : fmtCount(count);
+    const scopeChip = selected
+      ? '<button class="scope-chip" data-action="clear-tree-selection" title="返回当前目录文件：' + esc(dir.name || '') + '"><span class="scope-ico">' + icon('folderOpen') + '</span><span class="scope-label">' + esc(fv.name || '') + '</span><span class="scope-x" aria-hidden="true">×</span></button>'
+      : '';
+    let body;
+    if (loading) {
+      body = '<div class="empty-panel"><span class="spinner"></span><div>正在加载文件列表…</div></div>';
+    } else if (err) {
+      body = '<div class="empty-panel error">' + icon('alert') + '<div>' + esc(err) + '</div></div>';
+    } else if (files.length) {
+      body = '<div class="list-scroll">' + files.map(renderFileRow).join('') + '</div>';
+    } else {
+      body = emptyPanel('file', selected ? '「' + (fv.name || '') + '」下没有直接文件' : '这个目录下没有直接文件');
+    }
+    let note = '';
+    if (truncated && !loading && !err) {
+      note = '<div class="panel-note">' + (selected ? '该目录文件较多，仅展示其中 ' : '当前目录文件较多，仅展示其中 ') + files.length + ' 个（共 ' + fmtCount(count) + ' 个），可在顶部搜索快速定位</div>';
+    }
+    return '<div class="panel-head">' +
+        '<h2 class="panel-title">' + icon('file') + '文件</h2>' +
+        '<span class="panel-count">' + countText + '</span>' +
+        scopeChip +
+        '<div class="panel-tools"><span>排序</span><select class="mini-select" id="fileSort" aria-label="文件排序">' +
+          '<option value="size"' + (state.sortingFiles === 'size' ? ' selected' : '') + '>大小优先</option>' +
+          '<option value="name"' + (state.sortingFiles === 'name' ? ' selected' : '') + '>名称</option>' +
+          '<option value="mtime"' + (state.sortingFiles === 'mtime' ? ' selected' : '') + '>修改时间</option>' +
+        '</select></div>' +
+      '</div>' + body + note;
+  }
+
+  function updateFilePanelDOM(resetScroll) {
+    const el = $('filePanel');
+    if (!el || !state.listing || !state.listing.exists) return;
+    const prevList = el.querySelector('.list-scroll');
+    const prevTop = prevList ? prevList.scrollTop : 0;
+    el.innerHTML = filePanelHTML(state.listing);
+    if (!resetScroll) {
+      const nextList = el.querySelector('.list-scroll');
+      if (nextList) nextList.scrollTop = prevTop;
+    }
+  }
+
+  function selectTreeDirectory(path, name) {
+    if (!path || state.currentRootId == null) return;
+    if (state.fileView.path === path) {
+      clearTreeSelection();
+      return;
+    }
+    loadSelectedDirFiles(path, name, { silent: false });
+  }
+
+  async function loadSelectedDirFiles(path, name, opts) {
+    opts = opts || {};
+    const seq = ++state.fileSeq;
+    const rootId = state.currentRootId;
+    const treeKey = state.tree.key;
+    if (rootId == null) return;
+    const prev = state.fileView;
+    const keep = !!opts.silent && prev.path === path;
+    if (!keep) {
+      state.fileView = { path: path, name: name || '', dir: null, files: [], total: 0, truncated: false, loading: true, error: '' };
+      updateTreeDOM();
+      updateFilePanelDOM(true);
+    } else {
+      state.fileView.loading = true;
+    }
+    try {
+      const listing = await api('GetDirectory', rootId, path);
+      if (seq !== state.fileSeq) return;
+      if (!listing || listing.exists === false) throw new Error('该目录已不存在');
+      const fv = {
+        path: path,
+        name: (listing.dir && listing.dir.name) || name || '',
+        dir: listing.dir || null,
+        files: listing.files || [],
+        total: listing.filesTotal != null ? listing.filesTotal : (listing.files ? listing.files.length : 0),
+        truncated: !!listing.filesTruncated,
+        loading: false,
+        error: ''
+      };
+      state.fileView = fv;
+      if (state.tree.key === treeKey) {
+        const prevChild = state.tree.children[path];
+        if (!prevChild || !prevChild.loaded) {
+          const items = sortDirsList(listing.dirs || []);
+          state.tree.children[path] = {
+            loading: false,
+            loaded: true,
+            items: items,
+            total: listing.dirsTotal || items.length,
+            truncated: !!listing.dirsTruncated,
+            error: ''
+          };
+        }
+      }
+      if (state.view !== 'dir') return;
+      updateTreeDOM();
+      updateFilePanelDOM(!keep);
+    } catch (e) {
+      if (seq !== state.fileSeq) return;
+      const msg = normalizeErr(e);
+      if (keep && /已不存在/.test(msg)) {
+        resetFileSelection();
+        updateTreeDOM();
+        updateFilePanelDOM(true);
+        if (state.view === 'dir') toast('所选目录已不存在，已返回当前目录文件', 'error', 3000);
+        return;
+      }
+      if (keep) {
+        state.fileView.loading = false;
+        return;
+      }
+      state.fileView = { path: path, name: name || '', dir: null, files: [], total: 0, truncated: false, loading: false, error: msg };
+      if (state.view === 'dir') {
+        updateTreeDOM();
+        updateFilePanelDOM(false);
+      }
+    }
+  }
+
   function dirViewHTML(l) {
     const dir = l.dir || {};
     const root = l.root || {};
-    const files = sortFilesList(l.files, state.sortingFiles);
     const ownShare = dir.size > 0 ? clamp((dir.ownSize / dir.size) * 100, 0, 100) : 0;
     const upBtn = l.parentPath ? '<button class="btn-soft" data-action="up" title="返回上一级 (Backspace)">' + icon('arrowUp') + '<span>上一级</span></button>' : '';
     const rescanLabel = root.scanning ? '扫描中' : '刷新';
@@ -839,19 +995,7 @@
           '<div class="dir-tree-scroll" id="dirTreeBody">' + renderTreeNodesHTML() + '</div>' +
           (l.dirsTruncated ? '<div class="panel-note">子目录较多，仅显示占用最大的 ' + (l.dirs ? l.dirs.length : 0) + ' 个（共 ' + fmtCount(dir.directDirs) + ' 个）</div>' : '') +
         '</div>' +
-        '<div class="panel">' +
-          '<div class="panel-head">' +
-            '<h2 class="panel-title">' + icon('file') + '文件</h2>' +
-            '<span class="panel-count">' + fmtCount(dir.directFiles) + '</span>' +
-            '<div class="panel-tools"><span>排序</span><select class="mini-select" id="fileSort" aria-label="文件排序">' +
-              '<option value="size"' + (state.sortingFiles === 'size' ? ' selected' : '') + '>大小优先</option>' +
-              '<option value="name"' + (state.sortingFiles === 'name' ? ' selected' : '') + '>名称</option>' +
-              '<option value="mtime"' + (state.sortingFiles === 'mtime' ? ' selected' : '') + '>修改时间</option>' +
-            '</select></div>' +
-          '</div>' +
-          (files.length ? '<div class="list-scroll">' + files.map(renderFileRow).join('') + '</div>' : emptyPanel('file', '这个目录下没有直接文件')) +
-          (l.filesTruncated ? '<div class="panel-note">当前目录文件较多，仅展示其中 ' + files.length + ' 个（共 ' + fmtCount(dir.directFiles) + ' 个），可在顶部搜索快速定位</div>' : '') +
-        '</div>' +
+        '<div class="panel" id="filePanel">' + filePanelHTML(l) + '</div>' +
       '</div>' +
     '</div>';
   }
@@ -1073,6 +1217,7 @@
       state.currentRootId = rootId;
       state.currentPath = path || '';
       state.loadingDir = true;
+      resetFileSelection();
       renderRoots();
       renderContent();
     }
@@ -1090,6 +1235,7 @@
         state.tree.key = newTreeKey;
         state.tree.expanded = {};
         state.tree.children = {};
+        if (state.fileView.path) resetFileSelection();
       } else if (state.listing && state.listing.exists) {
         pruneTreeState();
       }
@@ -1100,7 +1246,12 @@
       if (state.view === 'search') return;
       state.view = 'dir';
       renderContent({ preserveScroll: isSilent });
-      if (sameTree) refreshExpandedTreeNodes();
+      if (sameTree) {
+        refreshExpandedTreeNodes();
+        if (state.fileView.path) {
+          loadSelectedDirFiles(state.fileView.path, state.fileView.name, { silent: true });
+        }
+      }
     } catch (e) {
       if (seq !== dirReqSeq) return;
       state.loadingDir = false;
@@ -1416,7 +1567,8 @@
     }
     const treeRow = e.target.closest('.tree-row');
     if (treeRow && state.currentRootId != null) {
-      loadDirectory(state.currentRootId, treeRow.dataset.dirPath, { silent: false });
+      const nameEl = treeRow.querySelector('.tree-name');
+      selectTreeDirectory(treeRow.dataset.dirPath, nameEl ? nameEl.textContent : '');
       return;
     }
     const dirRow = e.target.closest('.dir-row');
@@ -1440,7 +1592,9 @@
     const actionEl = e.target.closest('[data-action]');
     if (!actionEl) return;
     const action = actionEl.dataset.action;
-    if (action === 'up') {
+    if (action === 'clear-tree-selection') {
+      clearTreeSelection();
+    } else if (action === 'up') {
       if (state.listing && state.listing.parentPath) loadDirectory(state.currentRootId, state.listing.parentPath, { silent: false });
     } else if (action === 'rescan') {
       if (state.currentRootId != null) onRescan(state.currentRootId);
@@ -1455,7 +1609,7 @@
     const id = e.target.id;
     if (id === 'fileSort') {
       state.sortingFiles = e.target.value;
-      renderContent({ preserveScroll: true });
+      updateFilePanelDOM(false);
     } else if (id === 'searchScope') {
       state.search.scope = e.target.value;
       doSearch(false);
