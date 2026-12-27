@@ -30,6 +30,7 @@
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     radar: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12 18.2 7.6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
     tag: '<path d="M20.5 13.5 13.5 20.5a2 2 0 0 1-2.8 0L3 12.8V3h9.8l7.7 7.7a2 2 0 0 1 0 2.8z"/><circle cx="7.8" cy="7.8" r="1.2" fill="currentColor" stroke="none"/>',
+    tagPlus: '<path d="M20.5 13.5 13.5 20.5a2 2 0 0 1-2.8 0L3 12.8V3h9.8l7.7 7.7a2 2 0 0 1 0 2.8z"/><path d="M7.5 8.5h4.6M9.8 6.2v4.6"/>',
     sliders: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h7M15 18h5"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/>'
   };
 
@@ -251,6 +252,8 @@
   let changeToastTimer = null;
   let changeToastAccum = { count: 0, delta: 0 };
   let categoryRefreshTimer = null;
+  let categoryPickerTarget = null;
+  let contextMenuTarget = null;
 
   // ---------------- Wails 调用 ----------------
 
@@ -735,6 +738,7 @@
         '<span class="tree-name">' + esc(d.name) + '</span>' +
         '<span class="tree-size">' + sizeSmallHTML(d.size) + '</span>' +
         '<span class="tree-count">' + fmtCount(d.fileCount) + ' 文件</span>' +
+        '<button class="row-locate row-add-cat" data-action="add-cat-row" title="加入分类">' + icon('tagPlus') + '</button>' +
         '<button class="row-locate" data-action="locate-dir" title="在资源管理器中打开">' + icon('locate') + '</button>' +
       '</div>';
     if (expanded) {
@@ -996,6 +1000,7 @@
       '</div>' +
       '<div class="file-size">' + sizeSmallHTML(f.size) + '</div>' +
       '<div class="file-actions">' +
+        '<button class="row-locate row-add-cat" data-action="add-cat-file" title="加入分类">' + icon('tagPlus') + '</button>' +
         '<button class="row-locate" data-action="open-file" title="用默认程序打开">' + icon('open') + '</button>' +
         '<button class="row-locate" data-action="locate-file" title="在资源管理器中定位">' + icon('locate') + '</button>' +
       '</div>' +
@@ -1242,6 +1247,7 @@
           upBtn +
           '<button class="btn-soft" data-action="rescan" title="重新扫描当前根目录">' + rescanIcon + '<span>' + rescanLabel + '</span></button>' +
           '<button class="btn-soft" data-action="open-folder" title="在资源管理器中打开当前目录">' + icon('folderOpen') + '<span>打开位置</span></button>' +
+          '<button class="btn-soft" data-action="add-cat-current" title="将当前目录加入分类">' + icon('tagPlus') + '<span>加入分类</span></button>' +
           '<button class="btn-soft primary-soft" data-action="copy-path" title="复制当前目录完整路径">' + icon('copy') + '<span>复制路径</span></button>' +
         '</div>' +
       '</div>' +
@@ -1419,7 +1425,10 @@
       '</div>' +
       '<div class="result-size">' + sizeSmallHTML(it.size) + '</div>' +
       '<div class="result-meta"><span class="result-kind">' + esc(kindLabel) + '</span><span class="result-mtime">' + esc(fmtDate(it.mtime)) + '</span></div>' +
-      '<button class="row-locate" data-action="locate-result" title="在资源管理器中定位">' + icon('locate') + '</button>' +
+      '<div class="result-actions">' +
+        '<button class="row-locate row-add-cat" data-action="add-cat-result" data-path="' + esc(it.path) + '" data-kind="' + esc(it.kind) + '" title="加入分类">' + icon('tagPlus') + '</button>' +
+        '<button class="row-locate" data-action="locate-result" title="在资源管理器中定位">' + icon('locate') + '</button>' +
+      '</div>' +
     '</div>';
   }
 
@@ -1961,6 +1970,216 @@
     };
   }
 
+  // ---------------- 加入分类：右键菜单与分类选择弹窗 ----------------
+
+  function hideContextMenu() {
+    const m = $('contextMenu');
+    if (!m) return;
+    m.hidden = true;
+    m.innerHTML = '';
+    contextMenuTarget = null;
+  }
+
+  function showContextMenu(x, y, target) {
+    const m = $('contextMenu');
+    if (!m || !target) return;
+    contextMenuTarget = target;
+    const isDir = target.kind === 'dir';
+    m.innerHTML = '<div class="context-menu-head">' +
+        '<span class="context-menu-ico">' + icon(isDir ? 'folder' : 'file') + '</span>' +
+        '<span class="context-menu-name">' + esc(target.name) + '</span>' +
+      '</div>' +
+      '<div class="context-menu-sep"></div>' +
+      '<button type="button" class="context-menu-item" data-action="ctx-add-category">' + icon('tagPlus') + '<span>加入分类…</span></button>';
+    m.style.left = '0px';
+    m.style.top = '0px';
+    m.hidden = false;
+    const rect = m.getBoundingClientRect();
+    const pad = 8;
+    let left = x;
+    let top = y;
+    if (left + rect.width > window.innerWidth - pad) left = Math.max(pad, x - rect.width);
+    if (top + rect.height > window.innerHeight - pad) top = Math.max(pad, y - rect.height);
+    m.style.left = left + 'px';
+    m.style.top = top + 'px';
+  }
+
+  function onContentContextMenu(e) {
+    const treeRow = e.target.closest('.tree-row');
+    const fileRow = e.target.closest('.file-row');
+    const resultRow = e.target.closest('.result-row');
+    let target = null;
+    if (treeRow) {
+      const p = treeRow.dataset.dirPath;
+      if (p) {
+        const nameEl = treeRow.querySelector('.tree-name');
+        target = { path: p, kind: 'dir', name: nameEl ? nameEl.textContent : p };
+      }
+    } else if (fileRow) {
+      const p = fileRow.dataset.filePath;
+      if (p) {
+        const nameEl = fileRow.querySelector('.file-name');
+        target = { path: p, kind: 'file', name: nameEl ? nameEl.textContent : p };
+      }
+    } else if (resultRow) {
+      const p = resultRow.dataset.path;
+      if (p) {
+        const nameEl = resultRow.querySelector('.result-name');
+        target = { path: p, kind: resultRow.dataset.kind === 'dir' ? 'dir' : 'file', name: nameEl ? nameEl.textContent : p };
+      }
+    }
+    if (!target) {
+      hideContextMenu();
+      return;
+    }
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, target);
+  }
+
+  function onContextMenuClick(e) {
+    e.stopPropagation();
+    const item = e.target.closest('[data-action="ctx-add-category"]');
+    if (!item) return;
+    const target = contextMenuTarget;
+    hideContextMenu();
+    if (target) openCategoryPicker(target.path, target.kind, target.name);
+  }
+
+  function closeCategoryPicker() {
+    categoryPickerTarget = null;
+    closeModal();
+  }
+
+  function renderCategoryPickerListHTML(cats) {
+    if (!cats || !cats.length) {
+      return '<div class="cat-pick-empty">还没有分类，可在下方输入名称新建并加入</div>';
+    }
+    return cats.map(function (c) {
+      return '<button type="button" class="cat-pick-row" data-pick-cat="' + c.id + '" data-pick-name="' + esc(c.name) + '">' +
+        '<span class="cat-pick-ico">' + icon('tag') + '</span>' +
+        '<span class="cat-pick-main"><span class="cat-pick-name">' + esc(c.name) + '</span><span class="cat-pick-sub">' + fmtCount(c.itemCount || 0) + ' 个条目</span></span>' +
+        '<span class="cat-pick-plus">' + icon('plus') + '</span>' +
+      '</button>';
+    }).join('');
+  }
+
+  function showCategoryPickerError(msg) {
+    const el = $('catPickError');
+    if (!el) return;
+    if (msg) {
+      el.hidden = false;
+      el.textContent = msg;
+    } else {
+      el.hidden = true;
+      el.textContent = '';
+    }
+  }
+
+  async function addPickedPathToCategory(catId, catName) {
+    const t = categoryPickerTarget;
+    if (!t) return false;
+    showCategoryPickerError('');
+    const listEl = $('catPickList');
+    if (listEl) {
+      Array.prototype.forEach.call(listEl.querySelectorAll('button'), function (b) { b.disabled = true; });
+      listEl.classList.add('busy');
+    }
+    const targetName = t.name;
+    try {
+      await api('AddCategoryItem', catId, t.path);
+      closeCategoryPicker();
+      toast('已加入分类「' + catName + '」：' + targetName, 'success', 3000);
+      try { await refreshCategoryList(); } catch (err) { /* ignore */ }
+      if (state.view === 'category') {
+        renderContent();
+        if (state.category.selectedId != null) await loadCategoryDetail(state.category.selectedId, { silent: true });
+      }
+      return true;
+    } catch (e) {
+      if (listEl) {
+        listEl.classList.remove('busy');
+        Array.prototype.forEach.call(listEl.querySelectorAll('button'), function (b) { b.disabled = false; });
+      }
+      showCategoryPickerError(normalizeErr(e));
+      return false;
+    }
+  }
+
+  async function openCategoryPicker(path, kind, name) {
+    if (!path) return;
+    hideContextMenu();
+    categoryPickerTarget = { path: path, kind: kind === 'dir' ? 'dir' : 'file', name: name || path };
+    const modal = $('modal');
+    modal.innerHTML = '<div class="modal-icon teal">' + icon('tagPlus') + '</div>' +
+      '<h3 class="modal-title">加入分类</h3>' +
+      '<p class="modal-text">选择要将以下' + (categoryPickerTarget.kind === 'dir' ? '目录' : '文件') + '加入的分类：</p>' +
+      '<div class="modal-path">' + esc(categoryPickerTarget.path) + '</div>' +
+      '<div class="cat-pick-list" id="catPickList"><div class="cat-pick-loading"><span class="spinner"></span>正在加载分类…</div></div>' +
+      '<div class="cat-pick-new"><input class="modal-input" id="catPickNewInput" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="输入新分类名称并加入"><button class="btn-primary" id="catPickNewBtn">新建并加入</button></div>' +
+      '<div class="modal-error" id="catPickError" hidden></div>' +
+      '<div class="modal-actions"><button class="btn-ghost" id="modalCancel">取消</button></div>';
+    const mask = $('modalMask');
+    mask.hidden = false;
+    mask.onclick = function (ev) { if (ev.target === mask) closeCategoryPicker(); };
+    $('modalCancel').onclick = closeCategoryPicker;
+    const listEl = $('catPickList');
+    modal.onclick = function (ev) {
+      const row = ev.target.closest('[data-pick-cat]');
+      if (!row || row.disabled) return;
+      addPickedPathToCategory(Number(row.dataset.pickCat), row.dataset.pickName || '');
+    };
+    const newInput = $('catPickNewInput');
+    const newBtn = $('catPickNewBtn');
+    const submitNew = async function () {
+      if (newBtn.disabled) return;
+      const newName = (newInput.value || '').trim();
+      if (!newName) {
+        showCategoryPickerError('请输入分类名称');
+        newInput.focus();
+        return;
+      }
+      showCategoryPickerError('');
+      newBtn.disabled = true;
+      const oldText = newBtn.textContent;
+      newBtn.textContent = '正在创建…';
+      try {
+        const created = await api('CreateCategory', newName);
+        let list = [];
+        try { list = await refreshCategoryList(); } catch (err) { /* ignore */ }
+        if (listEl) listEl.innerHTML = renderCategoryPickerListHTML(list);
+        newInput.value = '';
+        if (created && created.id != null) {
+          const ok = await addPickedPathToCategory(created.id, created.name || newName);
+          if (ok) return;
+        }
+      } catch (e) {
+        showCategoryPickerError(normalizeErr(e));
+      } finally {
+        if (document.body.contains(newBtn)) {
+          newBtn.disabled = false;
+          newBtn.textContent = oldText;
+        }
+      }
+    };
+    newBtn.onclick = submitNew;
+    newInput.onkeydown = function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); submitNew(); }
+    };
+    try {
+      const list = await api('ListCategories');
+      if (!categoryPickerTarget || categoryPickerTarget.path !== path) return;
+      state.category.list = Array.isArray(list) ? list : [];
+      if (listEl) listEl.innerHTML = renderCategoryPickerListHTML(state.category.list);
+    } catch (e) {
+      if (!categoryPickerTarget) return;
+      if (listEl) listEl.innerHTML = '<div class="cat-pick-empty error">' + esc(normalizeErr(e)) + '</div>';
+    }
+    setTimeout(function () {
+      const inp = $('catPickNewInput');
+      if (inp && !$('modalMask').hidden) inp.focus();
+    }, 30);
+  }
+
   // ---------------- 渲染：动态抽屉 ----------------
 
   function renderDrawer() {
@@ -2387,6 +2606,44 @@
       if (row && row.dataset.filePath) openPath(row.dataset.filePath);
       return;
     }
+    const addCatBtn = e.target.closest('[data-action="add-cat-current"], [data-action="add-cat-row"], [data-action="add-cat-file"], [data-action="add-cat-result"]');
+    if (addCatBtn) {
+      e.stopPropagation();
+      const act = addCatBtn.dataset.action;
+      let p = '';
+      let kind = 'dir';
+      let name = '';
+      if (act === 'add-cat-current') {
+        p = state.currentPath || (state.listing && state.listing.dir && state.listing.dir.path) || '';
+        kind = 'dir';
+        name = (state.listing && state.listing.dir && state.listing.dir.name) || p;
+      } else if (act === 'add-cat-row') {
+        const row = addCatBtn.closest('.tree-row');
+        if (row) {
+          p = row.dataset.dirPath || '';
+          const n = row.querySelector('.tree-name');
+          name = n ? n.textContent : p;
+        }
+      } else if (act === 'add-cat-file') {
+        const row = addCatBtn.closest('.file-row');
+        if (row) {
+          p = row.dataset.filePath || '';
+          kind = 'file';
+          const n = row.querySelector('.file-name');
+          name = n ? n.textContent : p;
+        }
+      } else if (act === 'add-cat-result') {
+        const row = addCatBtn.closest('.result-row');
+        if (row) {
+          p = row.dataset.path || '';
+          kind = row.dataset.kind === 'dir' ? 'dir' : 'file';
+          const n = row.querySelector('.result-name');
+          name = n ? n.textContent : p;
+        }
+      }
+      if (p) openCategoryPicker(p, kind, name);
+      return;
+    }
     const catRow = e.target.closest('.cat-row');
     if (catRow) {
       selectCategory(Number(catRow.dataset.catId));
@@ -2527,6 +2784,7 @@
       return;
     }
     if (e.key === 'Escape') {
+      if (!$('contextMenu').hidden) { hideContextMenu(); return; }
       if (!$('modalMask').hidden) { closeModal(); return; }
       if (state.drawerOpen) { closeDrawer(); return; }
       if (state.view === 'search') { clearSearchInput(false); const inp = $('searchInput'); if (inp) inp.blur(); return; }
@@ -2622,8 +2880,16 @@
       if (inp) inp.focus();
     });
     $('content').addEventListener('click', onContentClick);
+    $('content').addEventListener('contextmenu', onContentContextMenu);
     $('content').addEventListener('input', onContentInput);
     $('content').addEventListener('change', onContentChange);
+    $('contextMenu').addEventListener('click', onContextMenuClick);
+    document.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('#contextMenu')) return;
+      hideContextMenu();
+    });
+    window.addEventListener('resize', hideContextMenu);
+    window.addEventListener('scroll', hideContextMenu, true);
     $('drawerBody').addEventListener('click', onDrawerItemClick);
     document.addEventListener('keydown', onGlobalKeydown);
     renderSearchChrome();
