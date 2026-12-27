@@ -899,13 +899,23 @@ kbd {
   outline: none;
 }
 
+/* 目录视图：占满内容区剩余高度，两个面板内部各自滚动，页面本身不出现滚动条 */
+.content.content-dir {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 22px;
+}
+
 .content::-webkit-scrollbar,
+.dir-tree-scroll::-webkit-scrollbar,
 .drawer-body::-webkit-scrollbar,
 .list-scroll::-webkit-scrollbar {
   width: 10px;
 }
 
 .content::-webkit-scrollbar-thumb,
+.dir-tree-scroll::-webkit-scrollbar-thumb,
 .drawer-body::-webkit-scrollbar-thumb,
 .list-scroll::-webkit-scrollbar-thumb {
   background: rgba(100, 116, 139, 0.22);
@@ -915,6 +925,7 @@ kbd {
 }
 
 .content::-webkit-scrollbar-thumb:hover,
+.dir-tree-scroll::-webkit-scrollbar-thumb:hover,
 .drawer-body::-webkit-scrollbar-thumb:hover,
 .list-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.38);
@@ -1156,6 +1167,19 @@ kbd {
   max-width: 1260px;
   margin: 0 auto;
   animation: fadeUp 0.22s ease both;
+}
+
+.content.content-dir .dir-view {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.content.content-dir .summary-grid,
+.content.content-dir .dir-head {
+  flex: 0 0 auto;
 }
 
 .dir-head {
@@ -1569,24 +1593,52 @@ kbd {
 .dir-columns {
   display: grid;
   grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
-  margin-bottom: 16px;
+  align-items: stretch;
+  margin-bottom: 0;
+}
+
+.content.content-dir .dir-columns {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .dir-columns .panel {
   margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.dir-columns .panel > .panel-head,
+.dir-columns .panel > .panel-note {
+  flex: 0 0 auto;
 }
 
 .dir-tree-scroll {
-  max-height: min(62vh, 640px);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 6px 0;
 }
 
 .dir-columns .list-scroll {
-  max-height: min(62vh, 640px);
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.dir-columns .panel > .empty-panel,
+.dir-tree-scroll > .empty-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  justify-content: center;
 }
 
 .tree-node {
@@ -2829,6 +2881,7 @@ kbd {
 @media (max-width: 980px) {
   .dir-columns {
     grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 

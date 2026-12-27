@@ -1199,20 +1199,24 @@
     const c = $('content');
     if (!c) return;
     if (state.view === 'search') {
+      c.classList.remove('content-dir');
       renderSearchView({ resetScroll: true });
       return;
     }
     if (state.view === 'dir') {
       if (state.loadingDir && !state.listing) {
+        c.classList.remove('content-dir');
         c.innerHTML = loadingShellHTML();
         return;
       }
       if (!state.listing) {
+        c.classList.remove('content-dir');
         renderEmpty();
         return;
       }
       const l = state.listing;
       if (!l.exists) {
+        c.classList.remove('content-dir');
         c.innerHTML = scanningPlaceholderHTML(l);
         return;
       }
@@ -1220,6 +1224,7 @@
       const prevTree = $('dirTreeBody');
       const prevTreeScroll = prevTree ? prevTree.scrollTop : 0;
       const prevListScrolls = Array.prototype.map.call(c.querySelectorAll('.list-scroll'), function (el) { return el.scrollTop; });
+      c.classList.add('content-dir');
       c.innerHTML = dirViewHTML(l);
       if (opts.preserveScroll) {
         c.scrollTop = prevScroll;
@@ -1231,6 +1236,7 @@
       }
       return;
     }
+    c.classList.remove('content-dir');
     renderEmpty();
   }
 
@@ -1250,6 +1256,8 @@
   function renderSearchView(opts) {
     opts = opts || {};
     const c = $('content');
+    if (!c) return;
+    c.classList.remove('content-dir');
     const prevScroll = c.scrollTop;
     const root = currentRoot();
     let scope = state.search.scope;
