@@ -2730,12 +2730,21 @@ kbd {
   flex: 0 0 auto;
 }
 
-.cat-row-refresh {
+.cat-row-actions {
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.cat-row-refresh,
+.cat-row-act {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   border: none;
   background: transparent;
   color: var(--muted);
@@ -2744,26 +2753,36 @@ kbd {
   transition: background 0.15s, color 0.15s;
 }
 
-.cat-row-refresh:hover:not(:disabled) {
+.cat-row-refresh:hover:not(:disabled),
+.cat-row-act:hover:not(:disabled) {
   background: #e6f4f2;
   color: var(--accent-ink);
 }
 
-.cat-row.active .cat-row-refresh {
+.cat-row.active .cat-row-refresh,
+.cat-row.active .cat-row-act {
   color: var(--accent-ink);
 }
 
-.cat-row-refresh:disabled {
-  cursor: not-allowed;
+.cat-row-act.danger:hover:not(:disabled) {
+  background: var(--rose-soft);
+  color: #be123c;
 }
 
-.cat-row-refresh:disabled:not(:has(.spin)) {
+.cat-row-refresh:disabled,
+.cat-row-act:disabled {
+  cursor: not-allowed;
   opacity: 0.45;
 }
 
-.cat-row-refresh .ico-svg {
-  width: 14px;
-  height: 14px;
+.cat-row-refresh:disabled:has(.spin) {
+  opacity: 1;
+}
+
+.cat-row-refresh .ico-svg,
+.cat-row-act .ico-svg {
+  width: 13px;
+  height: 13px;
 }
 
 .cat-new-btn {

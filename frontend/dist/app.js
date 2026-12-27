@@ -1434,12 +1434,16 @@
 
   // ---------------- 渲染：分类管理 ----------------
 
-  function selectedCategory() {
+  function findCategoryById(id) {
     const list = state.category.list || [];
     for (let i = 0; i < list.length; i += 1) {
-      if (list[i].id === state.category.selectedId) return list[i];
+      if (list[i].id === id) return list[i];
     }
     return null;
+  }
+
+  function selectedCategory() {
+    return findCategoryById(state.category.selectedId);
   }
 
   function categoryItemsFiltered(detail) {
@@ -1467,7 +1471,11 @@
         '<span class="cat-row-ico">' + icon('tag') + '</span>' +
         '<div class="cat-row-main"><div class="cat-row-name">' + esc(c.name) + '</div>' +
         '<div class="cat-row-sub">' + fmtCount(c.itemCount || 0) + ' 个条目</div></div>' +
-        '<button type="button" class="cat-row-refresh" data-action="cat-refresh" data-cat-id="' + c.id + '" title="刷新该分类的目录列表" aria-label="刷新分类「' + esc(c.name) + '」的目录列表"' + (busy ? ' disabled' : '') + '>' + icon('refresh', isRefreshing ? 'spin' : '') + '</button>' +
+        '<div class="cat-row-actions">' +
+          '<button type="button" class="cat-row-refresh" data-action="cat-refresh" data-cat-id="' + c.id + '" title="刷新该分类的目录列表" aria-label="刷新分类「' + esc(c.name) + '」的目录列表"' + (busy ? ' disabled' : '') + '>' + icon('refresh', isRefreshing ? 'spin' : '') + '</button>' +
+          '<button type="button" class="cat-row-act" data-action="cat-rename" data-cat-id="' + c.id + '" title="重命名分类" aria-label="重命名分类「' + esc(c.name) + '」"' + (busy ? ' disabled' : '') + '>' + icon('sliders') + '</button>' +
+          '<button type="button" class="cat-row-act danger" data-action="cat-delete" data-cat-id="' + c.id + '" title="删除分类（不删除磁盘文件）" aria-label="删除分类「' + esc(c.name) + '」"' + (busy ? ' disabled' : '') + '>' + icon('trash') + '</button>' +
+        '</div>' +
       '</div>';
     }).join('');
   }
@@ -1793,8 +1801,8 @@
     }
   }
 
-  function openCategoryNameModal(mode) {
-    const cat = mode === 'rename' ? selectedCategory() : null;
+  function openCategoryNameModal(mode, catId) {
+    const cat = mode === 'rename' ? (catId != null ? findCategoryById(catId) : selectedCategory()) : null;
     if (mode === 'rename' && !cat) return;
     const modal = $('modal');
     const title = mode === 'new' ? '新建分类' : '重命名分类';
@@ -1858,8 +1866,8 @@
     setTimeout(function () { input.focus(); input.select(); }, 30);
   }
 
-  function openDeleteCategoryModal() {
-    const cat = selectedCategory();
+  function openDeleteCategoryModal(catId) {
+    const cat = catId != null ? findCategoryById(catId) : selectedCategory();
     if (!cat) return;
     const modal = $('modal');
     modal.innerHTML = '<div class="modal-icon">' + icon('trash') + '</div>' +
@@ -2612,10 +2620,14 @@
       if (p) openCategoryPicker(p, kind, name);
       return;
     }
-    const catRefreshBtn = e.target.closest('[data-action="cat-refresh"]');
-    if (catRefreshBtn) {
+    const catActionBtn = e.target.closest('[data-action="cat-refresh"], [data-action="cat-rename"], [data-action="cat-delete"]');
+    if (catActionBtn) {
       e.stopPropagation();
-      refreshCategoryById(Number(catRefreshBtn.dataset.catId));
+      const catId = Number(catActionBtn.dataset.catId);
+      const catAct = catActionBtn.dataset.action;
+      if (catAct === 'cat-refresh') refreshCategoryById(catId);
+      else if (catAct === 'cat-rename') openCategoryNameModal('rename', catId);
+      else if (catAct === 'cat-delete') openDeleteCategoryModal(catId);
       return;
     }
     const catRow = e.target.closest('.cat-row');
@@ -2672,10 +2684,6 @@
       addCategoryItemViaDialog('dir');
     } else if (action === 'cat-add-file') {
       addCategoryItemViaDialog('file');
-    } else if (action === 'cat-rename') {
-      openCategoryNameModal('rename');
-    } else if (action === 'cat-delete') {
-      openDeleteCategoryModal();
     } else if (action === 'cat-clear') {
       openClearCategoryModal();
     } else if (action === 'cat-remove-item') {
